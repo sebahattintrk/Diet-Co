@@ -372,13 +372,13 @@ router.post('/send-feedback', async (req, res) => {
   try {
     const resend = new Resend(apiKey);
     const data = await resend.emails.send({
-      from: 'Diet-Co Destek <destek@dietcoapp.com>', // Doğrulanan domain üzerinden resmi gönderici
+      from: 'DietCo Destek <destek@dietcoapp.com>', // Doğrulanan domain üzerinden resmi gönderici
       to: ['kurumsal@dietcoapp.com'], // Webmail kutun
       reply_to: senderEmail !== 'Belirtilmedi' ? senderEmail : undefined,
-      subject: `[Diet-Co Bildirim] ${subject}`,
+      subject: `[DietCo Bildirim] ${subject}`,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #111827;">
-          <h2 style="color: #059669;">Diet-Co Yeni Kullanıcı Bildirimi</h2>
+          <h2 style="color: #059669;">DietCo Yeni Kullanıcı Bildirimi</h2>
           <p><strong>Gönderen:</strong> ${senderName}</p>
           <p><strong>Kayıtlı E-Posta:</strong> ${senderEmail}</p>
           <p><strong>Kullanıcı ID:</strong> ${targetUserId}</p>

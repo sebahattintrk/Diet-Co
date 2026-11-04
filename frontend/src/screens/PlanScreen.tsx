@@ -369,7 +369,7 @@ export function PlanScreen() {
 
   const handleShareShoppingList = async () => {
     try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); } catch (_) {}
-    let text = `🛒 Diet-Co Günlük Akıllı Alışveriş Listem (${new Date().toLocaleDateString('tr-TR')}):\n\n`;
+    let text = `🛒 DietCo Günlük Akıllı Alışveriş Listem (${new Date().toLocaleDateString('tr-TR')}):\n\n`;
 
     consolidatedShoppingList.forEach((item) => {
       const check = checkedItems[item.key] ? '✅' : '▫️';
@@ -397,7 +397,7 @@ export function PlanScreen() {
     try {
       await api.post('/api/auth/upgrade', { userId });
       await setPremium();
-      Alert.alert('Tebrikler! 🎉', 'Diet-Co PRO aktif edildi. Tüm özellikler sınırsız!');
+      Alert.alert('Tebrikler! 🎉', 'DietCo PRO aktif edildi. Tüm özellikler sınırsız!');
       await q.refetch();
       await fetchDashboard();
     } catch (e: any) {
@@ -797,7 +797,7 @@ export function PlanScreen() {
                         <View style={styles.rationaleBox}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 }}>
                             <Ionicons name="sparkles" size={13} color="#059669" />
-                            <Text style={styles.rationaleTitle}>Diet-Co AI Notu</Text>
+                            <Text style={styles.rationaleTitle}>DietCo AI Notu</Text>
                           </View>
                           <Text style={styles.rationaleText}>{m.rationale}</Text>
                         </View>

@@ -35,7 +35,7 @@ export function InsightCard({ insight }: Props) {
           }}
         />
         <Text className="text-textLow text-[10px] uppercase tracking-widest">
-          Diet-Co AI · Bugünkü Kararın
+          DietCo AI · Bugünkü Kararın
         </Text>
       </View>
 

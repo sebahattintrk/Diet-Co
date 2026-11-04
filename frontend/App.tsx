@@ -9,7 +9,7 @@ import { useUserStore } from './src/store/userStore';
 const queryClient = new QueryClient();
 
 const REVENUECAT_KEYS = {
-  apple: 'appl_xxxxxxxxxxxxxxxxxxxxxxxxx',
+  apple: 'appl_arLqcBjRTENWqXqcRVbxTSRAsQb',
   google: 'goog_xxxxxxxxxxxxxxxxxxxxxxxxx',
 };
 

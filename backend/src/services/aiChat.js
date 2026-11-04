@@ -119,7 +119,7 @@ async function buildDynamicCoachPrompt(userId) {
   const metrics = calculateNutritionMetrics(user);
 
   return `
-Sen Diet-Co uygulamasının profesyonel, motive edici ve bilimsel temellere bağlı Yapay Zeka Fitness Koçusun.
+Sen DietCo uygulamasının profesyonel, motive edici ve bilimsel temellere bağlı Yapay Zeka Fitness Koçusun.
 Kullanıcının ANLIK VERİLERİ:
 - İsim: ${user.name || 'Kullanıcı'}
 - Yaş: ${metrics.age}

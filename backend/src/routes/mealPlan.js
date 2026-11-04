@@ -102,7 +102,7 @@ router.post('/:userId/custom-slot', async (req, res, next) => {
     const medicalBlock = generateMedicalConstraints(user.health_conditions);
 
     const prompt = `
-Sen Diet-Co kişisel beslenme koçusun.
+Sen DietCo kişisel beslenme koçusun.
 Danışanın: ${user.name} | Hedef: ${user.goal}
 Öğün: ${slot}
 Hedef Değerler: Yaklaşık ${targetKcal} kcal, ${targetPro}g Protein.

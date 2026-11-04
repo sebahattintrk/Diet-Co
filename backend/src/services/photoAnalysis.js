@@ -119,7 +119,7 @@ function buildPrompt(user, latest, previous) {
     : null;
 
   return [
-    'Sen Diet-Co uygulamasının görsel takip yorumlayıcısısın. Bir kullanıcının bel bölgesi fotoğraflarına bakıp Türkçe, 2-3 cümlelik bir GÖRSEL DEĞİŞİM yorumu yapacaksın.',
+    'Sen DietCo uygulamasının görsel takip yorumlayıcısısın. Bir kullanıcının bel bölgesi fotoğraflarına bakıp Türkçe, 2-3 cümlelik bir GÖRSEL DEĞİŞİM yorumu yapacaksın.',
     '',
     'KESİN KURALLAR:',
     '- "Yağ oranın %X" gibi sayısal beden iddiası ASLA yapma.',

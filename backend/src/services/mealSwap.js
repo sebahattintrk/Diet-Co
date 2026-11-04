@@ -117,7 +117,7 @@ function buildPrompt(user, slot, currentMeal, reason) {
     : 'yok';
 
   return [
-    'Sen Diet-Co uygulamasının "Öğün Değiştir" motorusun. Kullanıcı belirli bir öğünü değiştirmek istiyor; ona TAM 3 alternatif Türk yemeği önereceksin.',
+    'Sen DietCo uygulamasının "Öğün Değiştir" motorusun. Kullanıcı belirli bir öğünü değiştirmek istiyor; ona TAM 3 alternatif Türk yemeği önereceksin.',
     '',
     `--- DEĞİŞTİRİLECEK ÖĞÜN (${slotLabel}) ---`,
     `Ad: ${currentMeal.name}`,

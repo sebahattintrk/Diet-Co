@@ -17,9 +17,11 @@ import {
   Easing,
   LayoutChangeEvent,
   Keyboard,
+  TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -288,6 +290,9 @@ export function ChatScreen() {
   const userId = useUserStore((s: any) => Number(s.user?.id) || 1);
   const setPremium = useUserStore((s: any) => s.setPremium);
   const chat = useChat(userId);
+  const queryClient = useQueryClient();
+
+  const isPro = !!user?.is_premium;
 
   const SESSIONS_STORAGE_KEY = `@fitintel_chat_sessions_${userId}`;
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -359,7 +364,7 @@ export function ChatScreen() {
   const startNewChat = () => {
     try {
       Haptics?.impactAsync?.(Haptics.ImpactFeedbackStyle.Light);
-    } catch (_) {}
+    } catch (_) { }
 
     const newSession: ChatSession = {
       id: Date.now().toString(),
@@ -407,7 +412,7 @@ export function ChatScreen() {
       useUserStore.setState((prev: any) => ({
         user: { ...prev.user, is_premium: true },
       }));
-      Alert.alert('Tebrikler! 🎉', 'Diet-Co PRO aktif edildi. Tüm koçluk özellikleri sınırsız!');
+      Alert.alert('Tebrikler! 🎉', 'DietCo PRO aktif edildi. Tüm koçluk özellikleri sınırsız!');
     } catch (e: any) {
       Alert.alert('Hata', 'Üyelik yükseltilemedi: ' + (e?.message || ''));
     }
@@ -419,7 +424,7 @@ export function ChatScreen() {
 
     try {
       Haptics?.impactAsync?.(Haptics.ImpactFeedbackStyle.Medium);
-    } catch (_) {}
+    } catch (_) { }
 
     const userMsg: ChatMessage = { role: 'user', content };
     const currentMsgs = currentSession ? currentSession.messages : [];
@@ -443,22 +448,32 @@ export function ChatScreen() {
       const response = await api.post('/api/chat', {
         message: content,
         userId,
-        history: currentMsgs,
-      });
+        history: currentMsgs.slice(-4),
+      }, { timeout: 35000 });
       const res = response.data;
 
       try {
         Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Success);
-      } catch (_) {}
+      } catch (_) { }
 
       if (res?.user) {
         try {
           if (typeof setUser === 'function') setUser(res.user);
           useUserStore.setState({ user: res.user });
-        } catch (_) {}
+        } catch (_) { }
       }
 
-      const replyContent = res?.reply || 'Öğününüzü kaydettim. Afiyet olsun. 💪';
+      const savedCount = Array.isArray(res?.loggedItems)
+        ? res.loggedItems.length
+        : res?.loggedItem
+          ? 1
+          : 0;
+      if (savedCount > 0) {
+        queryClient.invalidateQueries();
+      }
+
+      const replyContent =
+        res?.reply || 'Mesajını aldım ama şu an cevap oluşturamadım. Lütfen tekrar dener misin?';
       const withAssistant = [...newMessages, { role: 'assistant', content: replyContent } as ChatMessage];
 
       const finalizedSessions = updatedSessions.map((s) =>
@@ -468,9 +483,7 @@ export function ChatScreen() {
     } catch (err: any) {
       const status = err?.response?.status;
       const errCode = err?.response?.data?.code;
-      const errMsg = err?.response?.data?.error;
 
-      // 🛑 429 Günlük Limit veya 403 Süre Dolumu Kontrolü
       if (
         status === 429 ||
         errCode === 'DAILY_LIMIT_REACHED' ||
@@ -478,7 +491,6 @@ export function ChatScreen() {
         errCode === 'TRIAL_EXPIRED' ||
         errCode === 'LIMIT_REACHED'
       ) {
-        // İletilemeyen kullanıcı mesajını oturumdan geri çıkar
         saveSessionsToStorage(
           sessions.map((s) => (s.id === activeSessionId ? { ...s, messages: currentMsgs } : s))
         );
@@ -486,26 +498,20 @@ export function ChatScreen() {
 
         try {
           Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Warning);
-        } catch (_) {}
-
-        
+        } catch (_) { }
 
         setPaywallVisible(true);
         return;
       }
 
-      console.log('🔴 Chat Hatası:', err?.message);
+      console.log('🔴 Chat Bağlantı Hatası:', err?.message);
 
-      const rawError = JSON.stringify(err?.response?.data || err?.message || '');
-      let friendlyNote = 'Şu an bağlantıda kısa bir gecikme oldu. Lütfen 10-15 saniye sonra tekrar dene.';
-      if (rawError.includes('quota') || rawError.includes('RESOURCE_EXHAUSTED')) {
-        friendlyNote = 'AI Koçun kısa bir mola veriyor. Birkaç saniye sonra tekrar sorabilirsin! ⚡';
-      }
-
-      const withError = [...newMessages, { role: 'assistant', content: friendlyNote } as ChatMessage];
+      const errorReply = `Bağlantı sorunu yüzünden mesajın ulaşmadı, bu yüzden hiçbir şey kaydedilmedi. Bağlantını kontrol edip tekrar dener misin, ${firstName}?`;
+      const withError = [...newMessages, { role: 'assistant', content: errorReply } as ChatMessage];
       saveSessionsToStorage(
         updatedSessions.map((s) => (s.id === activeSessionId ? { ...s, messages: withError } : s))
       );
+      setDraft(content);
     } finally {
       setIsSending(false);
     }
@@ -536,11 +542,28 @@ export function ChatScreen() {
 
               <View style={styles.modelBadgeGlass}>
                 <View style={styles.onlinePulsingDot} />
-                <Text style={styles.modelBadgeText}>Diet-Co AI 3.6</Text>
+                <Text style={styles.modelBadgeText}>DietCo AI</Text>
+                {isPro && (
+                  <View style={styles.proMiniPill}>
+                    <Text style={styles.proMiniText}>PRO</Text>
+                  </View>
+                )}
               </View>
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {/* PRO Olmayan Kullanıcılar İçin Header Butonu */}
+              {!isPro && (
+                <TouchableOpacity
+                  onPress={() => setPaywallVisible(true)}
+                  style={styles.headerProCtaBtn}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="sparkles" size={12} color="#FFFFFF" />
+                  <Text style={styles.headerProCtaText}>PRO'ya Geç</Text>
+                </TouchableOpacity>
+              )}
+
               <Pressable
                 onPress={startNewChat}
                 hitSlop={10}
@@ -566,6 +589,44 @@ export function ChatScreen() {
             style={styles.headerAccentLine}
           />
         </View>
+
+        {/* 🌟 PRO OLMAYAN KULLANICILAR İÇİN PROMOSYON BANNER'I */}
+        {!isPro && (
+          <View style={styles.upgradeBannerWrapper}>
+            <TouchableOpacity
+              onPress={() => setPaywallVisible(true)}
+              activeOpacity={0.88}
+            >
+              <LinearGradient
+                colors={['#064E3B', '#059669']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.upgradeBanner}
+              >
+                <View style={styles.upgradeBannerLeft}>
+                  <View style={styles.upgradeSparkleIcon}>
+                    <Ionicons name="sparkles" size={15} color="#047857" />
+                  </View>
+                  <View style={styles.upgradeTextContainer}>
+                    <Text style={styles.upgradeBannerTitle}>DietCo PRO'ya Geç</Text>
+                    <Text
+                      style={styles.upgradeBannerSub}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      Sınırsız koçluk ve analiz için kilidi aç!
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.upgradeArrowBtn}>
+                  <Text style={styles.upgradeArrowText}>İncele</Text>
+                  <Ionicons name="chevron-forward" size={13} color="#047857" />
+                </View>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <KeyboardAvoidingView
           style={{ flex: 1 }}
@@ -628,7 +689,7 @@ export function ChatScreen() {
           <View style={[styles.inputWrapper, { paddingBottom: isKeyboardVisible ? 6 : 100 }]}>
             <BlurView intensity={70} tint="light" style={styles.floatingInputBar}>
               <TextInput
-                placeholder="Diet-Co AI'a bir şey sor…"
+                placeholder="DietCo AI'a bir şey sor…"
                 placeholderTextColor="#94A3B8"
                 value={draft}
                 onChangeText={setDraft}
@@ -806,7 +867,7 @@ function AnimatedMessageBubble({ role, content }: { role: 'user' | 'assistant'; 
           <View style={styles.assistantIconGlow}>
             <Ionicons name="sparkles" size={13} color="#059669" />
           </View>
-          <Text style={styles.assistantBadgeText}>Diet-Co AI</Text>
+          <Text style={styles.assistantBadgeText}>DietCo AI</Text>
         </View>
 
         <View style={{ gap: 8 }}>
@@ -911,6 +972,30 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   modelBadgeText: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  proMiniPill: {
+    backgroundColor: '#059669',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    marginLeft: 2,
+  },
+  proMiniText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.5 },
+
+  headerProCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#059669',
+    paddingHorizontal: 9,
+    paddingVertical: 5.5,
+    borderRadius: 14,
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+  },
+  headerProCtaText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800', letterSpacing: 0.3 },
+
   newChatGlassBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -936,6 +1021,48 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
   },
   avatarText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+
+  upgradeBannerWrapper: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 2,
+    zIndex: 90,
+  },
+  upgradeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    shadowColor: '#064E3B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  upgradeBannerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  upgradeSparkleIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  upgradeBannerTitle: { fontSize: 12.5, fontWeight: '900', color: '#FFFFFF' },
+  upgradeBannerSub: { fontSize: 10.5, color: '#A7F3D0', marginTop: 1 },
+  upgradeArrowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+    borderRadius: 10,
+    marginLeft: 8,
+  },
+  upgradeArrowText: { fontSize: 11, fontWeight: '800', color: '#047857' },
 
   heroScrollContainer: { flexGrow: 1, justifyContent: 'center', paddingBottom: 20 },
   heroCenterContainer: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 10, zIndex: 1 },

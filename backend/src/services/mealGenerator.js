@@ -219,7 +219,7 @@ function buildPrompt(user, excludeNames, feedback) {
     : '';
 
   return [
-    'Sen Diet-Co uygulamasının uzman Türk beslenme koçusun.',
+    'Sen DietCo uygulamasının uzman Türk beslenme koçusun.',
     'Kullanıcı için 4 öğünlük (breakfast, lunch, dinner, snack) tam 1 günlük beslenme planı oluştur.',
     '',
     medicalBlock,

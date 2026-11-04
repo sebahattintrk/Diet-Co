@@ -88,7 +88,7 @@ async function geminiSuggestion(user, kind, base, remainingCal, remainingProtein
     : 'yok';
 
   const prompt = [
-    'Sen Diet-Co uygulamasının "Kriz Modu" yardımcısısın. Kullanıcı şu durumda:',
+    'Sen DietCo uygulamasının "Kriz Modu" yardımcısısın. Kullanıcı şu durumda:',
     `- Durum: ${base.title}`,
     `- Bugünün kalan kalorisi: ~${remainingCal} kcal`,
     `- Bugünün kalan proteini: ~${remainingProtein} g`,

@@ -288,7 +288,7 @@ export const AuthScreen = () => {
             </View>
           </Animated.View>
 
-          <Text style={styles.cinematicTitle}>Diet-Co AI Engine</Text>
+          <Text style={styles.cinematicTitle}>DietCo AI Engine</Text>
           <Text style={styles.cinematicSubtitle}>{processPhase}</Text>
 
           <View style={styles.cinematicProgressTrack}>
@@ -327,7 +327,7 @@ export const AuthScreen = () => {
                     resizeMode="contain"
                   />
                 </View>
-                <Text style={styles.brandTitle}>Diet-Co</Text>
+                <Text style={styles.brandTitle}>DietCo</Text>
                 <Text style={styles.brandSubtitle}>
                   {isLogin ? 'Kişisel AI diyetisyenine tekrar hoş geldin!' : 'Hedeflerine yapay zeka desteğiyle ulaşmaya başla.'}
                 </Text>
@@ -1084,7 +1084,7 @@ export const AuthScreen = () => {
 
                 <Text style={styles.docSubHeading}>1. Taraflar ve Amaç</Text>
                 <Text style={styles.docParagraph}>
-                  Bu Kullanım Koşulları, Diet-Co ("Uygulama") ile Uygulama’yı indiren, erişen veya kullanan kişi ("Kullanıcı") arasındaki şartları düzenler. Uygulamayı kullanarak bu koşulları ve Apple'ın Standart Son Kullanıcı Lisans Sözleşmesi'ni (Apple Standard EULA) kabul etmiş sayılırsınız.
+                  Bu Kullanım Koşulları, DietCo ("Uygulama") ile Uygulama’yı indiren, erişen veya kullanan kişi ("Kullanıcı") arasındaki şartları düzenler. Uygulamayı kullanarak bu koşulları ve Apple'ın Standart Son Kullanıcı Lisans Sözleşmesi'ni (Apple Standard EULA) kabul etmiş sayılırsınız.
                 </Text>
 
                 <Text style={styles.docSubHeading}>2. Yaş Sınırı</Text>
@@ -1094,16 +1094,16 @@ export const AuthScreen = () => {
 
                 <Text style={styles.docSubHeading}>3. Tıbbi Uyarı ve Sağlık Sorumluluk Reddi (Önemli)</Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Tıbbi Tavsiye Niteliği Taşımaz:</Text> Diet-Co, yapay zeka tabanlı bir diyet ve yaşam koçluğu yazılımıdır. Uygulama kapsamında sunulan hiçbir içerik, öneri, kalori/makro hesabı veya beslenme planı tıbbi teşhis, tedavi veya profesyonel diyetisyen/hekim tavsiyesi yerine geçmez.
+                  • <Text style={{ fontWeight: '700' }}>Tıbbi Tavsiye Niteliği Taşımaz:</Text> DietCo, yapay zeka tabanlı bir diyet ve yaşam koçluğu yazılımıdır. Uygulama kapsamında sunulan hiçbir içerik, öneri, kalori/makro hesabı veya beslenme planı tıbbi teşhis, tedavi veya profesyonel diyetisyen/hekim tavsiyesi yerine geçmez.
                 </Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Kilo Verme Garantisi Yoktur:</Text> Uygulama tarafından sunulan kalori takibi, yapay zeka analizleri ve beslenme önerileri yalnızca sağlıklı yaşam rehberliği amaçlıdır. Diet-Co, Kullanıcı'ya kesin bir kilo verme, kilo alma veya belirli bir fiziksel sonuca ulaşma garantisi vaat etmez. Elde edilecek sonuçlar bireyin metabolizmasına, biyolojik yapısına ve önerilere uyumuna göre farklılık gösterir.
+                  • <Text style={{ fontWeight: '700' }}>Kilo Verme Garantisi Yoktur:</Text> Uygulama tarafından sunulan kalori takibi, yapay zeka analizleri ve beslenme önerileri yalnızca sağlıklı yaşam rehberliği amaçlıdır. DietCo, Kullanıcı'ya kesin bir kilo verme, kilo alma veya belirli bir fiziksel sonuca ulaşma garantisi vaat etmez. Elde edilecek sonuçlar bireyin metabolizmasına, biyolojik yapısına ve önerilere uyumuna göre farklılık gösterir.
                 </Text>
                 <Text style={styles.docParagraph}>
                   • <Text style={{ fontWeight: '700' }}>Sağlık Durumu:</Text> Kronik hastalığı (diyabet, tansiyon vb.), yeme bozukluğu olan veya hamile/emziren kullanıcıların Uygulama’daki önerileri uygulamadan önce mutlaka uzman bir hekime danışması gerekmektedir.
                 </Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Sorumluluk Sınırı:</Text> Uygulama’daki yapay zeka önerilerinin uygulanması sonucu doğabilecek doğrudan veya dolaylı sağlık sorunlarından Diet-Co sorumlu tutulamaz.
+                  • <Text style={{ fontWeight: '700' }}>Sorumluluk Sınırı:</Text> Uygulama’daki yapay zeka önerilerinin uygulanması sonucu doğabilecek doğrudan veya dolaylı sağlık sorunlarından DietCo sorumlu tutulamaz.
                 </Text>
 
                 <Text style={styles.docSubHeading}>4. Yapay Zeka (AI) Yanılma Payı ve Veri Hassasiyeti</Text>
@@ -1124,7 +1124,7 @@ export const AuthScreen = () => {
 
                 <Text style={styles.docSubHeading}>6. Fikri Mülkiyet</Text>
                 <Text style={styles.docParagraph}>
-                  Uygulama içindeki tüm yazılım, algoritma, tasarım, logo ve içerik hakları Diet-Co'ya aittir. İzinsiz kopyalanamaz veya tersine mühendislik işlemlerine tabi tutulamaz.
+                  Uygulama içindeki tüm yazılım, algoritma, tasarım, logo ve içerik hakları DietCo'ya aittir. İzinsiz kopyalanamaz veya tersine mühendislik işlemlerine tabi tutulamaz.
                 </Text>
               </View>
             ) : (
@@ -1133,7 +1133,7 @@ export const AuthScreen = () => {
 
                 <Text style={styles.docSubHeading}>1. Veri Sorumlusu</Text>
                 <Text style={styles.docParagraph}>
-                  6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") uyarınca, kişisel verileriniz veri sorumlusu olarak Diet-Co tarafından aşağıda açıklanan kapsamda işlenmektedir.
+                  6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") uyarınca, kişisel verileriniz veri sorumlusu olarak DietCo tarafından aşağıda açıklanan kapsamda işlenmektedir.
                 </Text>
 
                 <Text style={styles.docSubHeading}>2. İşlenen Kişisel Verileriniz</Text>

@@ -117,7 +117,7 @@ function buildPrompt(user, last7, today) {
     : '';
 
   return [
-    'Sen Diet-Co uygulamasının karar motoru AI\'sın. Kullanıcıya BUGÜN için tek bir KARAR KARTI üreteceksin.',
+    'Sen DietCo uygulamasının karar motoru AI\'sın. Kullanıcıya BUGÜN için tek bir KARAR KARTI üreteceksin.',
     '',
     'KART FORMATI (3 alan):',
     '1. situation: TEK satır, kısa headline. Şu an ne durumdayız? (örn: "Protein hedefinin %63\'ündesin")',

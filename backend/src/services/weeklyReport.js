@@ -108,7 +108,7 @@ async function narrate(user, metrics) {
 
 function buildPrompt(user, m) {
   return [
-    'Sen Diet-Co uygulamasının haftalık rapor yorumlayıcısısın. Aşağıdaki METRİKLER kesindir — değiştirmeyeceksin, sadece anlatacaksın.',
+    'Sen DietCo uygulamasının haftalık rapor yorumlayıcısısın. Aşağıdaki METRİKLER kesindir — değiştirmeyeceksin, sadece anlatacaksın.',
     '',
     `Kullanıcı: ${user.name || 'kullanıcı'}, hedef: ${user.goal}`,
     'METRİKLER:',

@@ -159,7 +159,7 @@ export const OnboardingScreen = ({ navigation }: any) => {
               <Text style={styles.subHeader}>KİŞİSELLEŞTİRME</Text>
               <Text style={styles.title}>Hedefinizi Belirleyin</Text>
               <Text style={styles.subtitle}>
-                Diet-Co Yapay Zekası kalori, makro ve antrenman yükünüzü bu amaca göre kurgular.
+                DietCo Yapay Zekası kalori, makro ve antrenman yükünüzü bu amaca göre kurgular.
               </Text>
             </View>
 
@@ -567,7 +567,7 @@ export const OnboardingScreen = ({ navigation }: any) => {
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <>
-                    <Text style={styles.primaryButtonText}>Diet-Co AI Planımı Başlat</Text>
+                    <Text style={styles.primaryButtonText}>DietCo AI Planımı Başlat</Text>
                     <Ionicons name="checkmark-done" size={18} color="#FFFFFF" />
                   </>
                 )}

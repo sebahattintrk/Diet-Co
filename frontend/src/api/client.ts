@@ -1,18 +1,19 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export const API_BASE_URL = 'http://192.168.1.104:5001';
+// Render üzerindeki canlı API adresin
+export const API_BASE_URL = 'https://diet-co.onrender.com';
 
 export const api = axios.create({
-  baseURL: 'https://diet-co.onrender.com',
-  timeout: 30000,
+  baseURL: API_BASE_URL,
+  timeout: 45000, // Render Free plan uyku modundan uyanırken (cold start) ilk istek 30-40 sn sürebilir
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
 api.interceptors.request.use(async (config) => {
-  const token = await AsyncStorage.getItem('fitintel_token');
+  const token = await AsyncStorage.getItem('dietco_token');
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
   }

@@ -594,7 +594,7 @@ export const HomeScreen = () => {
             <View style={styles.coachHeaderRow}>
               <View style={styles.coachBadge}>
                 <Ionicons name="sparkles" size={13} color="#059669" />
-                <Text style={styles.coachBadgeText}>DIET-CO AI</Text>
+                <Text style={styles.coachBadgeText}>DIETCO AI</Text>
               </View>
               <Ionicons name="chevron-forward" size={15} color="#059669" />
             </View>

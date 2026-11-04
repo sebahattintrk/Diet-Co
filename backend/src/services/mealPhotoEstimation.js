@@ -96,7 +96,7 @@ async function estimateMealFromPhoto({ filePath }) {
 
 function buildPrompt() {
   return [
-    'Sen Diet-Co uygulamasının fotoğraflı öğün tahmini motorusun. Sana bir yemek fotoğrafı verildi. Görseldeki yemeği tanımla ve TAHMİNİ makro değerlerini ver.',
+    'Sen DietCo uygulamasının fotoğraflı öğün tahmini motorusun. Sana bir yemek fotoğrafı verildi. Görseldeki yemeği tanımla ve TAHMİNİ makro değerlerini ver.',
     '',
     'KESİN KURALLAR:',
     '- Bu KESİN değil, TAHMİNİ. notes alanında belirsizlik kaynaklarını söyle (örn. "porsiyon büyüklüğü göründüğü kadar varsayıldı", "sos görünmüyor, içermeyebilir").',

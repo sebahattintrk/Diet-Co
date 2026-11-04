@@ -21,7 +21,9 @@ const mealPlanRoutes = require('./routes/mealPlan');
 const exercisesRoutes = require('./routes/exercises');
 const supplementsRoutes = require('./routes/supplements');
 const waterRouter = require('./routes/water');
+const couponRoutes = require('./routes/coupon');
 
+app.use('/api/coupon', couponRoutes);
 app.use('/api/onboarding', onboardingRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/chat', chatRoutes);

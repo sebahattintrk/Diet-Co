@@ -9,8 +9,9 @@ module.exports = async function checkLimit(req, res, next) {
   }
 
   try {
+    // 1. Kullanıcı ve Premium durumu
     const userRes = await db.query(
-      `SELECT id, is_premium FROM users WHERE id = $1`,
+      `SELECT id, is_premium FROM users WHERE id = $1 LIMIT 1`,
       [targetUserId]
     );
 
@@ -20,30 +21,36 @@ module.exports = async function checkLimit(req, res, next) {
 
     const user = userRes.rows[0];
 
-    // 1. PRO Kullanıcılar Sınırsız
+    // PRO Kullanıcılar Sınırsız
     if (user.is_premium) {
       req.userIsPro = true;
-      req.remainingQuestions = 999;
+      req.remainingQuestions = 25;
       return next();
     }
 
-    // 2. Ücretsiz Kullanıcı Günlük Soru Sayımı (Gece 03:00 kuralına tam uyumlu temiz SQL)
+    // 2. Günün başlangıç zamanını JS tarafında belirle (DB fonksiyon kilidini engeller)
+    const now = new Date();
+    // Gece 03:00 döngüsü: Saat 03:00'ten önceyse bir önceki günün 03:00'ü, sonraysa bugünün 03:00'ü
+    const cutoff = new Date(now);
+    if (cutoff.getHours() < 3) {
+      cutoff.setDate(cutoff.getDate() - 1);
+    }
+    cutoff.setHours(3, 0, 0, 0);
+
     const countRes = await db.query(
       `SELECT COUNT(*)::int AS count 
        FROM chat_messages 
        WHERE user_id = $1 
          AND sender = 'user' 
-         AND ((created_at AT TIME ZONE 'Europe/Istanbul') - INTERVAL '3 hours')::date = 
-             ((CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul') - INTERVAL '3 hours')::date`,
-      [targetUserId]
+         AND created_at >= $2`,
+      [targetUserId, cutoff.toISOString()]
     );
 
     const todayUsed = Number(countRes.rows[0]?.count || 0);
     const DAILY_FREE_QUESTIONS = 3;
 
-    console.log(`[Limit Kontrolü] User: ${targetUserId} | Bugün Gönderilen: ${todayUsed} / ${DAILY_FREE_QUESTIONS}`);
+    console.log(`[Limit Kontrolü] User: ${targetUserId} | Bugün: ${todayUsed} / ${DAILY_FREE_QUESTIONS}`);
 
-    // Kullanıcı 3 sorusunu doldurduysa 4. soruda 429 döndür
     if (todayUsed >= DAILY_FREE_QUESTIONS) {
       return res.status(429).json({
         error: 'Bugünkü 3 ücretsiz AI Koç hakkınızı doldurdunuz. Sınırsız koçluk için PRO üyeliğe geçin.',
@@ -55,12 +62,12 @@ module.exports = async function checkLimit(req, res, next) {
 
     req.userIsPro = false;
     req.remainingQuestions = Math.max(0, DAILY_FREE_QUESTIONS - (todayUsed + 1));
-    next();
+    return next();
   } catch (error) {
-    console.error('🚨 [checkLimit Kritik Hata]:', error.message || error);
-    // Hata durumunda chat akışını tamamen kesmemek için ücretsiz kullanıcıyı devam ettir
+    console.error('🚨 [checkLimit Hatası]:', error.message || error);
+    // Hata durumunda isteğin askıda kalmaması için akışı kesme
     req.userIsPro = false;
     req.remainingQuestions = 1;
-    next();
+    return next();
   }
 };

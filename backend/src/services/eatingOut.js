@@ -98,7 +98,7 @@ function buildPrompt(user, venueKey, remainingCal, remainingProtein) {
     : 'yok';
 
   return [
-    'Sen Diet-Co uygulamasının "Dışarıda Ne Yiyeyim?" motorusun. Kullanıcı şu an dışarıda yemek seçecek; ona TEK bir sipariş önerisi vereceksin.',
+    'Sen DietCo uygulamasının "Dışarıda Ne Yiyeyim?" motorusun. Kullanıcı şu an dışarıda yemek seçecek; ona TEK bir sipariş önerisi vereceksin.',
     '',
     `MEKAN TÜRÜ: ${venueDesc}`,
     '',

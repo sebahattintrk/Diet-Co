@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Diet-Co",
+    "name": "DietCo",
     "slug": "diet-co",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/Diet-Co-icon.png",
     "scheme": "dietco",
@@ -16,7 +16,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.dietco.app",
-      "buildNumber": "2",
+      "buildNumber": "27",
       "deploymentTarget": "18.0",
       "icon": "./assets/Diet-Co-icon.png",
       "infoPlist": {
@@ -31,7 +31,16 @@
       }
     },
     "plugins": [
-      "expo-font"
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/Diet-Co-icon.png",
+          "color": "#059669"
+        }
+      ],
+      "expo-asset",
+      "expo-status-bar"
     ]
   }
 }

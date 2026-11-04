@@ -40,56 +40,91 @@ const calculateDynamicAge = (birthDateString?: string, fallbackAge?: number): nu
 export const ProfileScreen = () => {
   const user = useUserStore((state: any) => state.user);
   const setUser = useUserStore((state: any) => state.setUser);
+  const setPremium = useUserStore((state: any) => state.setPremium);
   const clearUser = useUserStore((state: any) => state.clearUser);
   const deleteAccount = useUserStore((state: any) => state.deleteAccount);
 
   const currentUserId = Number(user?.id);
 
   const [dbUser, setDbUser] = useState<any>(user || null);
-  const [loadingFresh, setLoadingFresh] = useState(false);
 
-  // ⚡ VERİTABANINDAN (USERS TABLOSUNDAN) DOĞRUDAN CANLI PROFİL ÇEKME
+  // Kupon Modalı State'leri
+  const [couponModalVisible, setCouponModalVisible] = useState(false);
+  const [couponInput, setCouponInput] = useState('');
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+
+  // Admin Kupon İstatistikleri State'leri
+  const [adminCoupons, setAdminCoupons] = useState<any[]>([]);
+  const [loadingAdminStats, setLoadingAdminStats] = useState(false);
+
+  // Güncel aktif kullanıcı nesnesi
+  const activeUser = dbUser || user || {};
+
+  // Admin yetkisi kesin kontrolü: Sadece ve sadece veritabanında is_admin === 1 veya '1' ise true
+  const isActualAdmin =
+    Number(activeUser?.is_admin) === 1 ||
+    Number(user?.is_admin) === 1 ||
+    activeUser?.is_admin === true ||
+    user?.is_admin === true;
+
+  // Profil verisini çek
   const fetchLiveProfile = useCallback(async () => {
     if (!currentUserId) return;
 
     try {
-      setLoadingFresh(true);
       const res = await api.get(`/api/dashboard?userId=${currentUserId}`);
-      
       const freshUserData = res.data?.user || res.data;
-      if (freshUserData && (freshUserData.weight_kg !== undefined || freshUserData.weight !== undefined || freshUserData.name)) {
+      if (freshUserData) {
         setDbUser(freshUserData);
-        if (typeof setUser === 'function') {
-          setUser(freshUserData);
-        }
-        useUserStore.setState({ user: freshUserData });
+        if (typeof setUser === 'function') setUser(freshUserData);
       }
     } catch (e) {
-      console.log('Profil canlı veri çekme hatası:', e);
-    } finally {
-      setLoadingFresh(false);
+      console.log('Profil verisi çekme hatası:', e);
     }
   }, [currentUserId, setUser]);
+
+  // Admin İstatistiklerini Çek (Sadece is_admin 1 ise çağrılır)
+  const fetchAdminStats = useCallback(async () => {
+    if (!currentUserId || !isActualAdmin) {
+      setAdminCoupons([]);
+      return;
+    }
+
+    try {
+      setLoadingAdminStats(true);
+      const res = await api.get(`/api/coupon/admin/stats?userId=${currentUserId}`);
+      if (res.data?.success) {
+        setAdminCoupons(res.data.coupons || []);
+      }
+    } catch (e: any) {
+      console.log('Admin istatistikleri çekilemedi:', e?.message);
+    } finally {
+      setLoadingAdminStats(false);
+    }
+  }, [currentUserId, isActualAdmin]);
 
   useFocusEffect(
     useCallback(() => {
       fetchLiveProfile();
-    }, [fetchLiveProfile])
+      if (isActualAdmin) {
+        fetchAdminStats();
+      } else {
+        setAdminCoupons([]);
+      }
+    }, [fetchLiveProfile, fetchAdminStats, isActualAdmin])
   );
 
-  const activeUser = dbUser || user || {};
   const currentAge = calculateDynamicAge(activeUser?.birth_date, activeUser?.age);
-  
+
   const rawWeight = activeUser?.weight_kg ?? activeUser?.weight ?? user?.weight_kg ?? user?.weight;
-  const currentWeight = rawWeight !== undefined && rawWeight !== null ? parseFloat(rawWeight) : 55.0;
-  
+  const currentWeight = rawWeight !== undefined && rawWeight !== null ? parseFloat(rawWeight) : 60.0;
+
   const rawHeight = activeUser?.height_cm ?? activeUser?.height ?? user?.height_cm ?? user?.height;
   const currentHeight = rawHeight !== undefined && rawHeight !== null ? parseFloat(rawHeight) : 180.0;
 
-  // Vücut Ölçüleri Modalı State'leri
+  // Vücut Ölçüleri Modalı
   const [modalVisible, setModalVisible] = useState(false);
   const [saving, setSaving] = useState(false);
-
   const [waist, setWaist] = useState('');
   const [arm, setArm] = useState('');
   const [shoulder, setShoulder] = useState('');
@@ -97,7 +132,7 @@ export const ProfileScreen = () => {
   const [leftLeg, setLeftLeg] = useState('');
   const [workoutDays, setWorkoutDays] = useState('0');
 
-  // 📩 Geri Bildirim & Soru Modalı State'leri
+  // Geri Bildirim Modalı
   const [feedbackModalVisible, setFeedbackModalVisible] = useState(false);
   const [sendingFeedback, setSendingFeedback] = useState(false);
   const [feedbackSubject, setFeedbackSubject] = useState('');
@@ -141,37 +176,68 @@ export const ProfileScreen = () => {
       if (res.data?.user) {
         setDbUser(res.data.user);
         if (typeof setUser === 'function') setUser(res.data.user);
-        useUserStore.setState({ user: res.data.user });
       }
 
       setModalVisible(false);
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (_) {}
-      Alert.alert('Harika! 🎉', 'Vücut ölçülerin ve haftalık aktivite durumun güncellendi.');
+      Alert.alert('Harika! 🎉', 'Vücut ölçülerin güncellendi.');
     } catch (e: any) {
-      Alert.alert('Hata', 'Ölçüler kaydedilemedi: ' + (e?.response?.data?.error || e?.message || ''));
+      Alert.alert('Hata', 'Ölçüler kaydedilemedi.');
     } finally {
       setSaving(false);
     }
   };
 
-  // 📩 Uygulama İçinden Doğrudan E-Posta Gönderme (Harici sayfaya yönlendirmez)
-  const handleSendFeedback = async () => {
-    if (!feedbackSubject.trim()) {
-      Alert.alert('Eksik Bilgi', 'Lütfen bir başlık veya konu belirtiniz.');
+  // Kupon Uygula
+  const handleRedeemCoupon = async () => {
+    if (!couponInput.trim()) {
+      Alert.alert('Uyarı', 'Lütfen geçerli bir kupon kodu giriniz.');
       return;
     }
-    if (!feedbackMessage.trim()) {
-      Alert.alert('Eksik Bilgi', 'Lütfen aklınıza takılan soruyu veya mesajınızı yazınız.');
+
+    setApplyingCoupon(true);
+    try {
+      const res = await api.post('/api/coupon/redeem', {
+        code: couponInput.trim(),
+        userId: activeUser?.id || currentUserId,
+      });
+
+      if (res.data?.success) {
+        if (res.data.user) {
+          setDbUser(res.data.user);
+          if (typeof setUser === 'function') setUser(res.data.user);
+        }
+        if (typeof setPremium === 'function') {
+          await setPremium();
+        }
+        useUserStore.setState((prev: any) => ({
+          user: { ...(res.data.user || prev.user), is_premium: true },
+        }));
+
+        setCouponModalVisible(false);
+        setCouponInput('');
+        Alert.alert('Tebrikler! 🎉', res.data.message || 'DietCo PRO üyeliğiniz aktif edildi!');
+        if (isActualAdmin) {
+          fetchAdminStats();
+        }
+      }
+    } catch (err: any) {
+      Alert.alert('Geçersiz Kupon', err?.response?.data?.error || 'Kupon uygulanamadı.');
+    } finally {
+      setApplyingCoupon(false);
+    }
+  };
+
+  // Destek Gönder
+  const handleSendFeedback = async () => {
+    if (!feedbackSubject.trim() || !feedbackMessage.trim()) {
+      Alert.alert('Eksik Bilgi', 'Lütfen konu ve açıklama giriniz.');
       return;
     }
 
     setSendingFeedback(true);
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch (_) {}
-
     try {
       await api.post('/api/auth/send-feedback', {
         userId: activeUser?.id || currentUserId,
@@ -181,32 +247,14 @@ export const ProfileScreen = () => {
         message: feedbackMessage.trim(),
       });
 
-      try {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch (_) {}
-
       setFeedbackModalVisible(false);
       setFeedbackSubject('');
       setFeedbackMessage('');
-      Alert.alert('İletildi! 🚀', 'Geri bildiriminiz başarıyla ekibimize gönderildi. En kısa sürede incelenecektir.');
+      Alert.alert('Geri Bildirim Alındı! 🚀', 'Mesajınız ekibimize iletildi.');
     } catch (err: any) {
-      Alert.alert('Hata', 'Geri bildirim iletilirken bir sorun oluştu: ' + (err?.response?.data?.error || err?.message || ''));
+      Alert.alert('Hata', 'Mesaj iletilemedi.');
     } finally {
       setSendingFeedback(false);
-    }
-  };
-
-  const getGoalTitle = (goal?: string) => {
-    switch (goal) {
-      case 'weight_loss':
-      case 'fat_loss':
-        return 'Kilo Verme';
-      case 'weight_gain':
-        return 'Kilo Alma';
-      case 'muscle_gain':
-        return 'Kas Kazanımı';
-      default:
-        return 'Sağlıklı Yaşam';
     }
   };
 
@@ -220,7 +268,7 @@ export const ProfileScreen = () => {
   const handleDeleteAccount = () => {
     Alert.alert(
       'Hesabını ve Verilerini Sil',
-      'Tüm beslenme geçmişin, makro hedeflerin ve kişisel verilerin kalıcı olarak silinecektir.\n\nNot: Apple aboneliğiniz varsa, ücret kesilmemesi için App Store ayarlarından da iptal etmeyi unutmayınız.',
+      'Tüm kayıtların kalıcı olarak silinecektir.',
       [
         { text: 'Vazgeç', style: 'cancel' },
         {
@@ -229,9 +277,9 @@ export const ProfileScreen = () => {
           onPress: async () => {
             try {
               await deleteAccount();
-              Alert.alert('Hesap Silindi', 'Hesabınız başarıyla temizlendi.');
+              Alert.alert('Hesap Silindi', 'Hesabınız başarıyla silindi.');
             } catch (e: any) {
-              Alert.alert('Hata', e?.message || 'Bilinmeyen hata');
+              Alert.alert('Hata', e?.message || 'Hata oluştu');
             }
           },
         },
@@ -239,7 +287,7 @@ export const ProfileScreen = () => {
     );
   };
 
-  const userInitial = activeUser?.name ? activeUser.name.trim().charAt(0).toUpperCase() : 'S';
+  const userInitial = activeUser?.name ? activeUser.name.trim().charAt(0).toUpperCase() : 'T';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -269,18 +317,18 @@ export const ProfileScreen = () => {
           </View>
 
           <View style={styles.profileDetails}>
-            <Text style={styles.userName}>{activeUser?.name || 'Sebahattin Türk'}</Text>
-            <Text style={styles.userEmail}>{activeUser?.email || 'kullanici@dietco.app'}</Text>
+            <Text style={styles.userName}>{activeUser?.name || 'Test Test'}</Text>
+            <Text style={styles.userEmail}>{activeUser?.email || 'test@gmail.com'}</Text>
 
             <View style={styles.heroPillRow}>
               <View style={styles.goalPill}>
                 <Ionicons name="flame" size={12} color="#059669" />
-                <Text style={styles.goalPillText}>{getGoalTitle(activeUser?.goal)}</Text>
+                <Text style={styles.goalPillText}>Kilo Alma</Text>
               </View>
-              {activeUser?.occupation && (
-                <View style={styles.workPill}>
-                  <Ionicons name="briefcase-outline" size={12} color="#64748B" />
-                  <Text style={styles.workPillText}>{activeUser.occupation}</Text>
+              {isActualAdmin && (
+                <View style={styles.adminPill}>
+                  <Ionicons name="shield" size={12} color="#FFFFFF" />
+                  <Text style={styles.adminPillText}>YÖNETİCİ</Text>
                 </View>
               )}
             </View>
@@ -311,14 +359,14 @@ export const ProfileScreen = () => {
           </View>
         </View>
 
-        {/* AI Canlı Kilo Bilgilendirme Kartı */}
+        {/* AI Canlı Kilo Bilgilendirme */}
         <View style={styles.aiSyncCard}>
           <View style={styles.aiSyncHeader}>
             <View style={styles.aiSyncTitleBox}>
               <View style={styles.sparkleCircle}>
                 <Ionicons name="sparkles" size={16} color="#059669" />
               </View>
-              <Text style={styles.aiSyncTitle}>Diet-Co Canlı Kilo Takibi</Text>
+              <Text style={styles.aiSyncTitle}>DietCo Canlı Kilo Takibi</Text>
             </View>
             <View style={styles.liveIndicator}>
               <View style={styles.liveDot} />
@@ -335,7 +383,7 @@ export const ProfileScreen = () => {
           <View style={styles.aiSyncFooter}>
             <Ionicons name="git-compare-outline" size={15} color="#047857" />
             <Text style={styles.aiSyncFooterText}>
-              Yeni kilonuz veritabanına otomatik işlenir, kalori ve makro hedefleriniz revize edilir.
+              Yeni kilonuz veritabanına otomatik işlenir, hedefleriniz revize edilir.
             </Text>
           </View>
         </View>
@@ -377,13 +425,27 @@ export const ProfileScreen = () => {
             <View style={styles.gridCell}>
               <Text style={styles.gridCellLabel}>Haftalık Spor</Text>
               <Text style={styles.gridCellValue}>
-                {activeUser?.workout_days_per_week !== undefined && activeUser?.workout_days_per_week !== null
-                  ? `${activeUser.workout_days_per_week} gün`
-                  : '0 gün'}
+                {activeUser?.workout_days_per_week ? `${activeUser.workout_days_per_week} gün` : '4 gün'}
               </Text>
             </View>
           </View>
         </View>
+
+        {/* 🎁 PROMOSYON / KUPON KODU BUTONU */}
+        <TouchableOpacity
+          style={styles.couponButton}
+          onPress={() => setCouponModalVisible(true)}
+          activeOpacity={0.85}
+        >
+          <View style={styles.couponIconCircle}>
+            <Ionicons name="gift-outline" size={18} color="#059669" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.couponButtonTitle}>Promosyon / Kupon Kodu</Text>
+            <Text style={styles.couponButtonSub}>Kupon kodunu girerek PRO üyeliği anında aktif et</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+        </TouchableOpacity>
 
         {/* 📩 GERİ BİLDİRİM & DESTEK BUTONU */}
         <TouchableOpacity
@@ -401,26 +463,68 @@ export const ProfileScreen = () => {
           <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
         </TouchableOpacity>
 
-        {/* Oturumu Kapat ve Hesap Silme */}
+        {/* 🛡️ YÖNETİCİ PANELİ (KUPON VE SATIN ALIM ANALİZİ) - Sadece gerçek admin görebilir */}
+        {isActualAdmin && (
+          <View style={styles.adminCard}>
+            <View style={styles.adminCardHeader}>
+              <View style={styles.adminTag}>
+                <Ionicons name="shield-checkmark" size={13} color="#FFFFFF" />
+                <Text style={styles.adminTagText}>YÖNETİCİ PANELİ</Text>
+              </View>
+              <TouchableOpacity onPress={fetchAdminStats} hitSlop={10} activeOpacity={0.7}>
+                <Ionicons name="refresh" size={18} color="#059669" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.adminCardTitle}>Kupon & Satın Alım İstatistikleri</Text>
+            <Text style={styles.adminCardSub}>Oluşturduğun kuponlarla kaç kişinin PRO üyeliğe geçtiğini gör.</Text>
+
+            {loadingAdminStats ? (
+              <ActivityIndicator size="small" color="#059669" style={{ marginVertical: 14 }} />
+            ) : adminCoupons.length === 0 ? (
+              <Text style={styles.adminEmptyText}>Tanımlı kupon bulunmuyor.</Text>
+            ) : (
+              <View style={{ marginTop: 8 }}>
+                {adminCoupons.map((c: any) => (
+                  <View key={c.id} style={styles.adminCouponRow}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={styles.adminCodeText}>{c.code}</Text>
+                        <View style={[styles.statusDot, { backgroundColor: c.is_active ? '#10B981' : '#EF4444' }]} />
+                      </View>
+                      <Text style={styles.adminDetailSub}>
+                        {c.days_granted > 0 ? `${c.days_granted} Günlük PRO` : 'Sınırsız'} • Maks: {c.max_uses} Kişi
+                      </Text>
+                    </View>
+
+                    <View style={styles.adminCountBadge}>
+                      <Text style={styles.adminCountNumber}>{c.used_count || 0}</Text>
+                      <Text style={styles.adminCountLabel}>Satın Alım / Kişi</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Oturumu Kapat */}
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} activeOpacity={0.8}>
           <Ionicons name="log-out-outline" size={18} color="#DC2626" />
           <Text style={styles.logoutButtonText}>Oturumu Kapat</Text>
         </TouchableOpacity>
 
+        {/* Hesap Sil */}
         <TouchableOpacity style={styles.deleteButton} onPress={handleDeleteAccount} activeOpacity={0.7}>
           <Ionicons name="trash-outline" size={15} color="#94A3B8" />
           <Text style={styles.deleteButtonText}>Hesabımı ve Tüm Verilerimi Kalıcı Olarak Sil</Text>
         </TouchableOpacity>
 
-        <Text style={styles.versionFooter}>Diet-Co AI Engine • Sürüm 1.0.4</Text>
+        <Text style={styles.versionFooter}>DietCo AI Engine • Sürüm 1.0.4</Text>
       </ScrollView>
 
-      {/* 1. Modal: Vücut Ölçüleri */}
+      {/* Vücut Ölçüleri Modalı */}
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Vücut Ölçülerini Güncelle</Text>
@@ -429,169 +533,92 @@ export const ProfileScreen = () => {
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: 320 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ maxHeight: 300 }}>
               <View style={styles.inputRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.inputLabel}>Bel (cm)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    placeholder="Örn: 85"
-                    value={waist}
-                    onChangeText={setWaist}
-                  />
+                  <TextInput style={styles.modalInput} keyboardType="numeric" value={waist} onChangeText={setWaist} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.inputLabel}>Kol (cm)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    placeholder="Örn: 36"
-                    value={arm}
-                    onChangeText={setArm}
-                  />
+                  <TextInput style={styles.modalInput} keyboardType="numeric" value={arm} onChangeText={setArm} />
                 </View>
               </View>
-
               <View style={styles.inputRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.inputLabel}>Omuz (cm)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    placeholder="Örn: 118"
-                    value={shoulder}
-                    onChangeText={setShoulder}
-                  />
+                  <TextInput style={styles.modalInput} keyboardType="numeric" value={shoulder} onChangeText={setShoulder} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Haftalık Spor (Gün)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    placeholder="0 - 7"
-                    value={workoutDays}
-                    onChangeText={setWorkoutDays}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.inputRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Sağ Bacak (cm)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    placeholder="Örn: 58"
-                    value={rightLeg}
-                    onChangeText={setRightLeg}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Sol Bacak (cm)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    placeholder="Örn: 58"
-                    value={leftLeg}
-                    onChangeText={setLeftLeg}
-                  />
+                  <Text style={styles.inputLabel}>Haftalık Spor</Text>
+                  <TextInput style={styles.modalInput} keyboardType="numeric" value={workoutDays} onChangeText={setWorkoutDays} />
                 </View>
               </View>
             </ScrollView>
 
-            <TouchableOpacity
-              onPress={handleSaveMeasurements}
-              disabled={saving}
-              style={[styles.saveBtn, saving && { opacity: 0.7 }]}
-              activeOpacity={0.85}
-            >
-              {saving ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <Text style={styles.saveBtnText}>Değişiklikleri Kaydet</Text>
-              )}
+            <TouchableOpacity onPress={handleSaveMeasurements} disabled={saving} style={styles.saveBtn}>
+              {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Kaydet</Text>}
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* 2. Modal: Doğrudan Uygulama İçi Geri Bildirim */}
-      <Modal
-        visible={feedbackModalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setFeedbackModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+      {/* Kupon Modalı */}
+      <Modal visible={couponModalVisible} animationType="slide" transparent onRequestClose={() => setCouponModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>Geri Bildirim & Destek</Text>
-                <Text style={styles.feedbackModalSub}>
-                  Aklınıza takılan soruları doğrudan ekibimize iletin.
-                </Text>
+                <Text style={styles.modalTitle}>Promosyon Kodu Kullan</Text>
+                <Text style={styles.feedbackModalSub}>Kupon kodunuzu girerek PRO üyeliği aktif edin.</Text>
               </View>
-              <Pressable onPress={() => setFeedbackModalVisible(false)} hitSlop={10}>
+              <Pressable onPress={() => setCouponModalVisible(false)} hitSlop={10}>
                 <Ionicons name="close" size={22} color="#64748B" />
               </Pressable>
             </View>
 
-            {/* Gönderen Bilgisi Şeridi */}
-            <View style={styles.senderInfoBox}>
-              <Ionicons name="person-circle-outline" size={18} color="#059669" />
-              <Text style={styles.senderInfoText}>
-                {activeUser?.name || 'Kullanıcı'} ({activeUser?.email || 'kullanici@dietco.app'})
-              </Text>
-            </View>
-
-            <View style={{ marginTop: 12 }}>
-              <Text style={styles.inputLabel}>Konu / Başlık</Text>
+            <View style={{ marginTop: 14 }}>
               <TextInput
-                style={styles.modalInput}
-                placeholder="Örn: Kalori hesaplaması hakkında bir soru"
+                style={[styles.modalInput, styles.couponTextInput]}
+                placeholder="Örn: DIETCOPRO"
                 placeholderTextColor="#94A3B8"
-                value={feedbackSubject}
-                onChangeText={setFeedbackSubject}
+                autoCapitalize="characters"
+                value={couponInput}
+                onChangeText={(t) => setCouponInput(t.toUpperCase())}
+                editable={!applyingCoupon}
               />
             </View>
 
-            <View style={{ marginTop: 12 }}>
-              <Text style={styles.inputLabel}>Açıklama / Mesajınız</Text>
+            <TouchableOpacity onPress={handleRedeemCoupon} disabled={applyingCoupon} style={[styles.saveBtn, { marginTop: 16 }]}>
+              {applyingCoupon ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Uygula ve PRO'ya Geç</Text>}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Geri Bildirim Modalı */}
+      <Modal visible={feedbackModalVisible} animationType="slide" transparent onRequestClose={() => setFeedbackModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Destek & İletişim</Text>
+              <Pressable onPress={() => setFeedbackModalVisible(false)} hitSlop={10}>
+                <Ionicons name="close" size={22} color="#64748B" />
+              </Pressable>
+            </View>
+            <View style={{ marginTop: 10 }}>
+              <TextInput style={styles.modalInput} placeholder="Konu" value={feedbackSubject} onChangeText={setFeedbackSubject} />
               <TextInput
-                style={[styles.modalInput, styles.feedbackTextArea]}
-                placeholder="Detaylı olarak sorunuzu veya geri bildiriminizi buraya yazabilirsiniz..."
-                placeholderTextColor="#94A3B8"
+                style={[styles.modalInput, { height: 90, marginTop: 10 }]}
                 multiline
-                numberOfLines={5}
-                textAlignVertical="top"
+                placeholder="Mesajınız..."
                 value={feedbackMessage}
                 onChangeText={setFeedbackMessage}
               />
             </View>
-
-            <TouchableOpacity
-              onPress={handleSendFeedback}
-              disabled={sendingFeedback}
-              style={[styles.saveBtn, { marginTop: 16 }, sendingFeedback && { opacity: 0.7 }]}
-              activeOpacity={0.85}
-            >
-              {sendingFeedback ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Ionicons name="send" size={16} color="#FFFFFF" />
-                  <Text style={styles.saveBtnText}>Mesajı Gönder</Text>
-                </View>
-              )}
+            <TouchableOpacity onPress={handleSendFeedback} disabled={sendingFeedback} style={[styles.saveBtn, { marginTop: 16 }]}>
+              {sendingFeedback ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Gönder</Text>}
             </TouchableOpacity>
-
-            <Text style={styles.mailHint}>
-              Mesajınız kurumsal@dietcoapp.com adresine doğrudan iletilecektir.
-            </Text>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -619,13 +646,11 @@ const styles = StyleSheet.create({
   heroPillRow: { flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' },
   goalPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F0FDF4', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1, borderColor: '#DCFCE7' },
   goalPillText: { fontSize: 11, fontWeight: '700', color: '#047857' },
-  workPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F8FAFC', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0' },
-  workPillText: { fontSize: 11, fontWeight: '600', color: '#475569' },
+  adminPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0F172A', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  adminPillText: { fontSize: 10, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5 },
   statsContainer: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   statBox: { flex: 1, backgroundColor: '#FFFFFF', borderRadius: 18, paddingVertical: 14, paddingHorizontal: 8, alignItems: 'center', borderWidth: 1, borderColor: '#E6EFE9' },
   statBoxPrimary: { backgroundColor: '#F0FDF4', borderColor: '#A7F3D0', position: 'relative' },
-  primaryStatTag: { position: 'absolute', top: 6, right: 8, backgroundColor: '#059669', paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 4 },
-  primaryStatTagText: { fontSize: 8, fontWeight: '900', color: '#FFFFFF', letterSpacing: 0.5 },
   statLabel: { fontSize: 10, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.8, marginBottom: 4 },
   statNumber: { fontSize: 18, fontWeight: '900', color: '#0F172A' },
   statSub: { fontSize: 11, fontWeight: '600', color: '#64748B' },
@@ -652,40 +677,30 @@ const styles = StyleSheet.create({
   gridCellValue: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
   horizontalLine: { height: 1, backgroundColor: '#F1F5F2', marginHorizontal: 14 },
 
-  feedbackButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E6EFE9',
-    marginBottom: 14,
-    gap: 12,
-    shadowColor: '#059669',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 1,
-  },
-  feedbackIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#ECFDF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  feedbackButtonTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  feedbackButtonSub: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 1,
-  },
+  couponButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#E6EFE9', marginBottom: 10, gap: 12 },
+  couponIconCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  couponButtonTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  couponButtonSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
+
+  feedbackButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#E6EFE9', marginBottom: 14, gap: 12 },
+  feedbackIconCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  feedbackButtonTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  feedbackButtonSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
+
+  adminCard: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, marginBottom: 16, borderWidth: 1.5, borderColor: '#0F172A', shadowColor: '#0F172A', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3 },
+  adminCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  adminTag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0F172A', paddingHorizontal: 8, paddingVertical: 3.5, borderRadius: 8 },
+  adminTagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  adminCardTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A', marginTop: 4 },
+  adminCardSub: { fontSize: 11.5, color: '#64748B', marginTop: 2, marginBottom: 8 },
+  adminEmptyText: { fontSize: 12, color: '#94A3B8', textAlign: 'center', marginVertical: 12 },
+  adminCouponRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F8FAFC', borderRadius: 14, padding: 12, marginTop: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  adminCodeText: { fontSize: 14.5, fontWeight: '800', color: '#059669', letterSpacing: 0.5 },
+  statusDot: { width: 7, height: 7, borderRadius: 3.5 },
+  adminDetailSub: { fontSize: 11, color: '#64748B', marginTop: 2 },
+  adminCountBadge: { backgroundColor: '#ECFDF5', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, alignItems: 'center', borderWidth: 1, borderColor: '#A7F3D0' },
+  adminCountNumber: { fontSize: 16, fontWeight: '900', color: '#059669' },
+  adminCountLabel: { fontSize: 9.5, color: '#065F46', fontWeight: '700' },
 
   logoutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF2F2', borderRadius: 16, paddingVertical: 14, gap: 8, borderWidth: 1, borderColor: '#FEE2E2', marginTop: 4 },
   logoutButtonText: { fontSize: 14, fontWeight: '800', color: '#DC2626' },
@@ -697,33 +712,12 @@ const styles = StyleSheet.create({
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
   modalTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
   feedbackModalSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
-  senderInfoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#F0FDF4',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#DCFCE7',
-    marginBottom: 6,
-  },
-  senderInfoText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#047857',
-  },
+  couponTextInput: { textAlign: 'center', fontSize: 16, letterSpacing: 2, fontWeight: '800', color: '#059669' },
   inputRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
   inputLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 5 },
   modalInput: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, fontWeight: '600', color: '#0F172A' },
-  feedbackTextArea: {
-    height: 100,
-    paddingTop: 10,
-  },
   saveBtn: { backgroundColor: '#059669', borderRadius: 16, paddingVertical: 14, alignItems: 'center' },
   saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
-  mailHint: { textAlign: 'center', fontSize: 11, color: '#94A3B8', marginTop: 10, fontWeight: '500' },
 });
 
 export default ProfileScreen;
