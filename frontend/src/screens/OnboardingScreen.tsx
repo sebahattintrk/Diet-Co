@@ -6,52 +6,240 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Alert,
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
 import { useUserStore } from '../store/userStore';
-import apiClient from '../api/client';
+import { api } from '../api/client';
+import i18n, { AppLanguage } from '../i18n';
+
+const ONBOARDING_TR = {
+  onboarding: {
+    stepCounter: 'ADIM {{step}} / 4',
+    backBtn: 'Geri',
+    continueBtn: 'Devam Et',
+    step1Eyebrow: 'KİŞİSELLEŞTİRME',
+    step1Title: 'Hedefinizi Belirleyin',
+    step1Sub: 'DietCo Yapay Zekası kalori, makro ve antrenman yükünüzü bu amaca göre kurgular.',
+    mainGoalLabel: 'ANA HEDEFİNİZ',
+    genderLabel: 'BİYOLOJİK CİNSİYET',
+    maleLabel: 'Erkek',
+    femaleLabel: 'Kadın',
+    step2Eyebrow: 'FİZİKSEL PROFİL',
+    step2Title: 'Kişisel Bilgileriniz',
+    step2Sub:
+      'Doğum tarihiniz sayesinde yaşınız her yıl otomatik güncellenir ve AI metabolizma hızınızı hatasız hesaplar.',
+    birthDateLabel: 'DOĞUM TARİHİ (YYYY-AA-GG)',
+    ageBadge: '{{age}} Yaşında',
+    birthDatePlaceholder: 'Örn: 2001-05-14',
+    heightLabel: 'BOYUNUZ (CM)',
+    heightPlaceholder: 'Örn: 180',
+    weightLabel: 'ŞU ANKİ KİLO (KG)',
+    weightPlaceholder: 'Örn: 76.5',
+    targetWeightLabel: 'HEDEF KİLO (KG)',
+    targetWeightPlaceholder: 'Örn: 72.0',
+    goToMeasurementsBtn: 'Vücut Ölçülerine Geç',
+    step3Eyebrow: 'HASSAS TAKİP',
+    step3Title: 'Vücut Ölçüleriniz',
+    step3Sub:
+      'Kas gelişimi ve incelmenizi santim santim takip edebilmek için mezura ölçülerinizi girin.',
+    requiredMeasures: 'ZORUNLU ÖLÇÜLER (CM)',
+    waistLabel: 'BEL ÇEVRESİ *',
+    waistPlaceholder: 'Örn: 82',
+    armLabel: 'KOL (BICEPS) *',
+    armPlaceholder: 'Örn: 36',
+    shoulderLabel: 'OMUZ ÇEVRESİ *',
+    shoulderPlaceholder: 'Örn: 118',
+    rightLegLabel: 'SAĞ BACAK *',
+    rightLegPlaceholder: 'Örn: 56',
+    leftLegLabel: 'SOL BACAK *',
+    leftLegPlaceholder: 'Örn: 56',
+    optionalMeasures: 'İSTEĞE BAĞLI ÖLÇÜLER (CM)',
+    chestLabel: 'GÖĞÜS ÇEVRESİ',
+    hipLabel: 'KALÇA ÇEVRESİ',
+    optionalPlaceholder: 'Opsiyonel',
+    goToActivityBtn: 'Aktiviteye Geç',
+    skipMeasurementsBtn: 'Ölçülerimi bilmiyorum, şimdilik atla',
+    step4Eyebrow: 'YAŞAM TARZI',
+    step4Title: 'Günlük Aktivite Düzeyi',
+    step4Sub:
+      'Spor temposu ve mesleğinizdeki hareketlilik kalori yakım katsayınızı doğrudan belirler.',
+    workoutDaysLabel: 'HAFTADA KAÇ GÜN SPOR YAPIYORSUNUZ?',
+    workoutHoursLabel: 'GÜNLÜK ORTALAMA ANTRENMAN SÜRESİ (SAAT)',
+    workoutHoursPlaceholder: 'Örn: 1.5',
+    occupationLabel: 'MESLEĞİNİZ / GÜNDELİK UĞRAŞINIZ',
+    occupationPlaceholder: 'Örn: Yazılımcı, Eczacı, Kurye, Antrenör...',
+    workActivityLabel: 'İŞ YERİNDEKİ HAREKETLİLİK SEVİYESİ',
+    startPlanBtn: 'DietCo AI Planımı Başlat',
+    goals: {
+      weight_loss: {
+        label: 'Kilo Vermek & Yağ Yakımı',
+        desc: 'Kalori açığı ve yüksek metabolik tempo',
+      },
+      muscle_gain: {
+        label: 'Kas Kazanımı & Hacim',
+        desc: 'Hipertrofi odaklı protein ve kalori fazlası',
+      },
+      maintenance: {
+        label: 'Formu Korumak & Sıkılaşma',
+        desc: 'Dengeli makrolar ve sürdürülebilir kondisyon',
+      },
+    },
+    activities: {
+      sedentary: {
+        title: 'Masa Başı / Hareketsiz',
+        desc: 'Günün çoğunda oturarak (Ofis, Yazılım)',
+      },
+      light: {
+        title: 'Hafif Hareketli',
+        desc: 'Ara sıra ayakta ve yürüme (Öğretmen, Eczacı)',
+      },
+      moderate: {
+        title: 'Orta / Yüksek Hareketli',
+        desc: 'Sürekli tempolu hareket (Garson, Kurye, Saha)',
+      },
+      heavy: {
+        title: 'Ağır Fiziksel Emek',
+        desc: 'Sürekli bedensel güç ve yük (İnşaat, Ağır Sanayi)',
+      },
+    },
+  },
+};
+
+const ONBOARDING_EN = {
+  onboarding: {
+    stepCounter: 'STEP {{step}} / 4',
+    backBtn: 'Back',
+    continueBtn: 'Continue',
+    step1Eyebrow: 'PERSONALIZATION',
+    step1Title: 'Set Your Goal',
+    step1Sub: 'DietCo AI structures your calorie, macro, and workout load around this objective.',
+    mainGoalLabel: 'YOUR PRIMARY GOAL',
+    genderLabel: 'BIOLOGICAL SEX',
+    maleLabel: 'Male',
+    femaleLabel: 'Female',
+    step2Eyebrow: 'PHYSICAL PROFILE',
+    step2Title: 'Personal Details',
+    step2Sub:
+      'Your birth date keeps your age updated automatically every year so AI calculates your metabolic rate accurately.',
+    birthDateLabel: 'DATE OF BIRTH (YYYY-MM-DD)',
+    ageBadge: '{{age}} Years Old',
+    birthDatePlaceholder: 'e.g. 2001-05-14',
+    heightLabel: 'YOUR HEIGHT (CM)',
+    heightPlaceholder: 'e.g. 180',
+    weightLabel: 'CURRENT WEIGHT (KG)',
+    weightPlaceholder: 'e.g. 76.5',
+    targetWeightLabel: 'TARGET WEIGHT (KG)',
+    targetWeightPlaceholder: 'e.g. 72.0',
+    goToMeasurementsBtn: 'Next: Body Measurements',
+    step3Eyebrow: 'PRECISION TRACKING',
+    step3Title: 'Body Measurements',
+    step3Sub:
+      'Enter your tape measurements to track muscle growth and leaning out centimeter by centimeter.',
+    requiredMeasures: 'REQUIRED MEASUREMENTS (CM)',
+    waistLabel: 'WAIST *',
+    waistPlaceholder: 'e.g. 82',
+    armLabel: 'ARM (BICEPS) *',
+    armPlaceholder: 'e.g. 36',
+    shoulderLabel: 'SHOULDERS *',
+    shoulderPlaceholder: 'e.g. 118',
+    rightLegLabel: 'RIGHT THIGH *',
+    rightLegPlaceholder: 'e.g. 56',
+    leftLegLabel: 'LEFT THIGH *',
+    leftLegPlaceholder: 'e.g. 56',
+    optionalMeasures: 'OPTIONAL MEASUREMENTS (CM)',
+    chestLabel: 'CHEST',
+    hipLabel: 'HIPS',
+    optionalPlaceholder: 'Optional',
+    goToActivityBtn: 'Next: Activity',
+    skipMeasurementsBtn: "I don't know my measurements, skip for now",
+    step4Eyebrow: 'LIFESTYLE',
+    step4Title: 'Daily Activity Level',
+    step4Sub:
+      'Your workout pace and daily movement at work directly determine your energy burn multiplier.',
+    workoutDaysLabel: 'HOW MANY DAYS A WEEK DO YOU WORK OUT?',
+    workoutHoursLabel: 'AVERAGE DAILY WORKOUT DURATION (HOURS)',
+    workoutHoursPlaceholder: 'e.g. 1.5',
+    occupationLabel: 'OCCUPATION / DAILY PROFESSION',
+    occupationPlaceholder: 'e.g. Software Engineer, Pharmacist, Courier, Coach...',
+    workActivityLabel: 'WORKPLACE ACTIVITY LEVEL',
+    startPlanBtn: 'Start My DietCo AI Plan',
+    goals: {
+      weight_loss: {
+        label: 'Lose Weight & Burn Fat',
+        desc: 'Calorie deficit and high metabolic tempo',
+      },
+      muscle_gain: {
+        label: 'Build Muscle & Volume',
+        desc: 'Hypertrophy-focused protein and calorie surplus',
+      },
+      maintenance: {
+        label: 'Maintain Form & Tone Up',
+        desc: 'Balanced macros and sustainable conditioning',
+      },
+    },
+    activities: {
+      sedentary: {
+        title: 'Desk / Sedentary',
+        desc: 'Seated for most of the day (Office, Software)',
+      },
+      light: {
+        title: 'Lightly Active',
+        desc: 'Occasionally standing and walking (Teacher, Pharmacist)',
+      },
+      moderate: {
+        title: 'Moderate / Highly Active',
+        desc: 'Continuous paced movement (Server, Courier, Field)',
+      },
+      heavy: {
+        title: 'Heavy Physical Labor',
+        desc: 'Continuous physical strength and load (Construction, Industry)',
+      },
+    },
+  },
+};
+
+try {
+  i18n.addResourceBundle('tr', 'translation', ONBOARDING_TR, true, true);
+  i18n.addResourceBundle('en', 'translation', ONBOARDING_EN, true, true);
+} catch (_) {}
 
 export const OnboardingScreen = ({ navigation }: any) => {
+  const { t, i18n: i18nInstance } = useTranslation();
+  const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
+
   const user = useUserStore((state: any) => state.user);
   const setUser = useUserStore((state: any) => state.setUser);
 
-  // Adım Takibi (1: Hedef & Cinsiyet, 2: Doğum Tarihi & Boy/Kilo, 3: Vücut Ölçüleri, 4: Aktivite & Meslek)
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
 
-  // Form State
   const [formData, setFormData] = useState({
-    // Adım 1
-    goal: 'muscle_gain', // muscle_gain, weight_loss, maintenance
-    gender: 'male',      // male, female
-    // Adım 2
+    goal: 'muscle_gain',
+    gender: 'male',
     birth_date: '2001-05-14',
     height: '',
     weight: '',
     target_weight: '',
-    // Adım 3: Vücut Ölçüleri (cm)
     waist_cm: '',
     arm_cm: '',
     shoulder_cm: '',
     right_leg_cm: '',
     left_leg_cm: '',
-    chest_cm: '',       // Opsiyonel
-    hip_cm: '',         // Opsiyonel
-    // Adım 4: Aktivite & Yaşam Tarzı
+    chest_cm: '',
+    hip_cm: '',
     workout_days_per_week: 4,
     workout_hours_per_day: '1.0',
     occupation: '',
-    work_activity_level: 'sedentary', // sedentary, light, moderate, heavy
+    work_activity_level: 'sedentary',
   });
 
   const updateField = (key: string, value: any) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
   };
 
-  // Doğum tarihinden yaş önizleme hesaplama
   const getCalculatedAge = () => {
     if (!formData.birth_date || formData.birth_date.length < 4) return null;
     const birth = new Date(formData.birth_date);
@@ -65,7 +253,6 @@ export const OnboardingScreen = ({ navigation }: any) => {
 
   const calculatedAge = getCalculatedAge();
 
-  // Onboarding Tamamlama ve API Kaydı
   const handleComplete = async () => {
     try {
       setLoading(true);
@@ -89,9 +276,10 @@ export const OnboardingScreen = ({ navigation }: any) => {
         workout_hours_per_day: parseFloat(formData.workout_hours_per_day) || 1.0,
         occupation: formData.occupation || null,
         work_activity_level: formData.work_activity_level,
+        language: currentLang,
       };
 
-      const res = await apiClient.post('/api/onboarding/complete', payload);
+      const res = await api.post('/api/onboarding/complete', payload);
 
       if (res.data.success) {
         if (setUser) {
@@ -102,7 +290,6 @@ export const OnboardingScreen = ({ navigation }: any) => {
           });
         }
       } else {
-        // Fallback store güncellemesi
         if (setUser) {
           setUser({
             ...user,
@@ -113,7 +300,6 @@ export const OnboardingScreen = ({ navigation }: any) => {
       }
     } catch (e: any) {
       console.log('Onboarding kayıt uyarısı:', e?.message);
-      // Backend çevrimdışı olsa dahi yerel durumu tamamlayıp ana panele geçir
       if (setUser) {
         setUser({
           ...user,
@@ -141,7 +327,7 @@ export const OnboardingScreen = ({ navigation }: any) => {
             />
           ))}
         </View>
-        <Text style={styles.stepCounterText}>ADIM {step} / 4</Text>
+        <Text style={styles.stepCounterText}>{t('onboarding.stepCounter', { step })}</Text>
       </View>
 
       <ScrollView
@@ -156,19 +342,19 @@ export const OnboardingScreen = ({ navigation }: any) => {
         {step === 1 && (
           <View>
             <View style={styles.headerBox}>
-              <Text style={styles.subHeader}>KİŞİSELLEŞTİRME</Text>
-              <Text style={styles.title}>Hedefinizi Belirleyin</Text>
-              <Text style={styles.subtitle}>
-                DietCo Yapay Zekası kalori, makro ve antrenman yükünüzü bu amaca göre kurgular.
-              </Text>
+              <Text style={styles.subHeader}>{t('onboarding.step1Eyebrow')}</Text>
+              <Text style={styles.title}>{t('onboarding.step1Title')}</Text>
+              <Text style={styles.subtitle}>{t('onboarding.step1Sub')}</Text>
             </View>
 
-            <Text style={styles.sectionLabel}>ANA HEDEFİNİZ</Text>
-            {[
-              { id: 'weight_loss', label: 'Kilo Vermek & Yağ Yakımı', icon: 'flame-outline', desc: 'Kalori açığı ve yüksek metabolik tempo' },
-              { id: 'muscle_gain', label: 'Kas Kazanımı & Hacim', icon: 'barbell-outline', desc: 'Hipertrofi odaklı protein ve kalori fazlası' },
-              { id: 'maintenance', label: 'Formu Korumak & Sıkılaşma', icon: 'fitness-outline', desc: 'Dengeli makrolar ve sürdürülebilir kondisyon' },
-            ].map((item) => {
+            <Text style={styles.sectionLabel}>{t('onboarding.mainGoalLabel')}</Text>
+            {(
+              [
+                { id: 'weight_loss', icon: 'flame-outline' },
+                { id: 'muscle_gain', icon: 'barbell-outline' },
+                { id: 'maintenance', icon: 'fitness-outline' },
+              ] as const
+            ).map((item) => {
               const selected = formData.goal === item.id;
               return (
                 <TouchableOpacity
@@ -178,11 +364,17 @@ export const OnboardingScreen = ({ navigation }: any) => {
                   activeOpacity={0.8}
                 >
                   <View style={[styles.cardIconBox, selected && styles.cardIconBoxSelected]}>
-                    <Ionicons name={item.icon as any} size={22} color={selected ? '#10B981' : '#64748B'} />
+                    <Ionicons
+                      name={item.icon as any}
+                      size={22}
+                      color={selected ? '#10B981' : '#64748B'}
+                    />
                   </View>
                   <View style={styles.cardContent}>
-                    <Text style={[styles.cardTitle, selected && styles.cardTitleSelected]}>{item.label}</Text>
-                    <Text style={styles.cardDesc}>{item.desc}</Text>
+                    <Text style={[styles.cardTitle, selected && styles.cardTitleSelected]}>
+                      {t(`onboarding.goals.${item.id}.label`)}
+                    </Text>
+                    <Text style={styles.cardDesc}>{t(`onboarding.goals.${item.id}.desc`)}</Text>
                   </View>
                   <Ionicons
                     name={selected ? 'checkmark-circle' : 'ellipse-outline'}
@@ -193,11 +385,13 @@ export const OnboardingScreen = ({ navigation }: any) => {
               );
             })}
 
-            <Text style={[styles.sectionLabel, { marginTop: 18 }]}>BİYOLOJİK CİNSİYET</Text>
+            <Text style={[styles.sectionLabel, { marginTop: 18 }]}>
+              {t('onboarding.genderLabel')}
+            </Text>
             <View style={styles.genderRow}>
               {[
-                { id: 'male', label: 'Erkek', icon: 'male-outline' },
-                { id: 'female', label: 'Kadın', icon: 'female-outline' },
+                { id: 'male', label: t('onboarding.maleLabel'), icon: 'male-outline' },
+                { id: 'female', label: t('onboarding.femaleLabel'), icon: 'female-outline' },
               ].map((g) => {
                 const selected = formData.gender === g.id;
                 return (
@@ -207,15 +401,25 @@ export const OnboardingScreen = ({ navigation }: any) => {
                     onPress={() => updateField('gender', g.id)}
                     activeOpacity={0.8}
                   >
-                    <Ionicons name={g.icon as any} size={24} color={selected ? '#10B981' : '#64748B'} />
-                    <Text style={[styles.genderLabel, selected && styles.genderLabelSelected]}>{g.label}</Text>
+                    <Ionicons
+                      name={g.icon as any}
+                      size={24}
+                      color={selected ? '#10B981' : '#64748B'}
+                    />
+                    <Text style={[styles.genderLabel, selected && styles.genderLabelSelected]}>
+                      {g.label}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
-            <TouchableOpacity style={styles.primaryButton} onPress={() => setStep(2)} activeOpacity={0.85}>
-              <Text style={styles.primaryButtonText}>Devam Et</Text>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={() => setStep(2)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primaryButtonText}>{t('onboarding.continueBtn')}</Text>
               <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
@@ -227,81 +431,82 @@ export const OnboardingScreen = ({ navigation }: any) => {
         {step === 2 && (
           <View>
             <View style={styles.headerBox}>
-              <Text style={styles.subHeader}>FİZİKSEL PROFİL</Text>
-              <Text style={styles.title}>Kişisel Bilgileriniz</Text>
-              <Text style={styles.subtitle}>
-                Doğum tarihiniz sayesinde yaşınız her yıl otomatik güncellenir ve AI metabolizma hızınızı hatasız hesaplar.
-              </Text>
+              <Text style={styles.subHeader}>{t('onboarding.step2Eyebrow')}</Text>
+              <Text style={styles.title}>{t('onboarding.step2Title')}</Text>
+              <Text style={styles.subtitle}>{t('onboarding.step2Sub')}</Text>
             </View>
 
-            {/* Doğum Tarihi Girişi */}
             <View style={styles.inputGroup}>
               <View style={styles.inputHeaderRow}>
-                <Text style={styles.inputLabel}>DOĞUM TARİHİ (YYYY-AA-GG)</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.birthDateLabel')}</Text>
                 {calculatedAge && (
                   <View style={styles.badgeSuccess}>
                     <Ionicons name="gift-outline" size={12} color="#10B981" />
-                    <Text style={styles.badgeSuccessText}>{calculatedAge} Yaşında</Text>
+                    <Text style={styles.badgeSuccessText}>
+                      {t('onboarding.ageBadge', { age: calculatedAge })}
+                    </Text>
                   </View>
                 )}
               </View>
               <TextInput
                 style={styles.textInput}
-                placeholder="Örn: 2001-05-14"
+                placeholder={t('onboarding.birthDatePlaceholder')}
                 placeholderTextColor="#94A3B8"
                 value={formData.birth_date}
-                onChangeText={(t) => updateField('birth_date', t)}
+                onChangeText={(txt) => updateField('birth_date', txt)}
                 maxLength={10}
               />
             </View>
 
-            {/* Boy Girişi */}
             <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>BOYUNUZ (CM)</Text>
+              <Text style={styles.inputLabel}>{t('onboarding.heightLabel')}</Text>
               <TextInput
                 style={styles.textInput}
-                placeholder="Örn: 180"
+                placeholder={t('onboarding.heightPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 keyboardType="numeric"
                 value={formData.height}
-                onChangeText={(t) => updateField('height', t)}
+                onChangeText={(txt) => updateField('height', txt)}
                 maxLength={3}
               />
             </View>
 
-            {/* Güncel ve Hedef Kilo */}
             <View style={styles.dualRow}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>ŞU ANKİ KİLO (KG)</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.weightLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Örn: 76.5"
+                  placeholder={t('onboarding.weightPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.weight}
-                  onChangeText={(t) => updateField('weight', t)}
+                  onChangeText={(txt) => updateField('weight', txt)}
                   maxLength={5}
                 />
               </View>
 
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>HEDEF KİLO (KG)</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.targetWeightLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Örn: 72.0"
+                  placeholder={t('onboarding.targetWeightPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.target_weight}
-                  onChangeText={(t) => updateField('target_weight', t)}
+                  onChangeText={(txt) => updateField('target_weight', txt)}
                   maxLength={5}
                 />
               </View>
             </View>
 
             <View style={styles.buttonRow}>
-              <TouchableOpacity style={styles.secondaryButton} onPress={() => setStep(1)} activeOpacity={0.8}>
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => setStep(1)}
+                activeOpacity={0.8}
+              >
                 <Ionicons name="arrow-back" size={18} color="#064E3B" />
-                <Text style={styles.secondaryButtonText}>Geri</Text>
+                <Text style={styles.secondaryButtonText}>{t('onboarding.backBtn')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[
@@ -313,7 +518,7 @@ export const OnboardingScreen = ({ navigation }: any) => {
                 onPress={() => setStep(3)}
                 activeOpacity={0.85}
               >
-                <Text style={styles.primaryButtonText}>Vücut Ölçülerine Geç</Text>
+                <Text style={styles.primaryButtonText}>{t('onboarding.goToMeasurementsBtn')}</Text>
                 <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
@@ -321,142 +526,150 @@ export const OnboardingScreen = ({ navigation }: any) => {
         )}
 
         {/* ========================================================================= */}
-        {/* ADIM 3: VÜCUT ÖLÇÜLERİ (ZORUNLU & OPSİYONEL & ŞİMDİLİK ATLA) */}
+        {/* ADIM 3: VÜCUT ÖLÇÜLERİ */}
         {/* ========================================================================= */}
         {step === 3 && (
           <View>
             <View style={styles.headerBox}>
-              <Text style={styles.subHeader}>HASSAS TAKİP</Text>
-              <Text style={styles.title}>Vücut Ölçüleriniz</Text>
-              <Text style={styles.subtitle}>
-                Kas gelişimi ve incelmenizi santim santim takip edebilmek için mezura ölçülerinizi girin.
-              </Text>
+              <Text style={styles.subHeader}>{t('onboarding.step3Eyebrow')}</Text>
+              <Text style={styles.title}>{t('onboarding.step3Title')}</Text>
+              <Text style={styles.subtitle}>{t('onboarding.step3Sub')}</Text>
             </View>
 
-            {/* Zorunlu Ölçüler */}
             <View style={styles.sectionHeaderLine}>
               <Ionicons name="shield-checkmark" size={14} color="#10B981" />
-              <Text style={styles.sectionLabelInline}>ZORUNLU ÖLÇÜLER (CM)</Text>
+              <Text style={styles.sectionLabelInline}>{t('onboarding.requiredMeasures')}</Text>
             </View>
 
             <View style={styles.dualRow}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>BEL ÇEVRESİ *</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.waistLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Örn: 82"
+                  placeholder={t('onboarding.waistPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.waist_cm}
-                  onChangeText={(t) => updateField('waist_cm', t)}
+                  onChangeText={(txt) => updateField('waist_cm', txt)}
                   maxLength={5}
                 />
               </View>
 
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>KOL (BICEPS) *</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.armLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Örn: 36"
+                  placeholder={t('onboarding.armPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.arm_cm}
-                  onChangeText={(t) => updateField('arm_cm', t)}
+                  onChangeText={(txt) => updateField('arm_cm', txt)}
                   maxLength={5}
                 />
               </View>
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>OMUZ ÇEVRESİ *</Text>
+              <Text style={styles.inputLabel}>{t('onboarding.shoulderLabel')}</Text>
               <TextInput
                 style={styles.textInput}
-                placeholder="Örn: 118"
+                placeholder={t('onboarding.shoulderPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 keyboardType="decimal-pad"
                 value={formData.shoulder_cm}
-                onChangeText={(t) => updateField('shoulder_cm', t)}
+                onChangeText={(txt) => updateField('shoulder_cm', txt)}
                 maxLength={5}
               />
             </View>
 
             <View style={styles.dualRow}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>SAĞ BACAK *</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.rightLegLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Örn: 56"
+                  placeholder={t('onboarding.rightLegPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.right_leg_cm}
-                  onChangeText={(t) => updateField('right_leg_cm', t)}
+                  onChangeText={(txt) => updateField('right_leg_cm', txt)}
                   maxLength={5}
                 />
               </View>
 
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>SOL BACAK *</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.leftLegLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Örn: 56"
+                  placeholder={t('onboarding.leftLegPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.left_leg_cm}
-                  onChangeText={(t) => updateField('left_leg_cm', t)}
+                  onChangeText={(txt) => updateField('left_leg_cm', txt)}
                   maxLength={5}
                 />
               </View>
             </View>
 
-            {/* Opsiyonel Ölçüler */}
             <View style={[styles.sectionHeaderLine, { marginTop: 8 }]}>
               <Ionicons name="sparkles-outline" size={14} color="#64748B" />
-              <Text style={[styles.sectionLabelInline, { color: '#64748B' }]}>İSTEĞE BAĞLI ÖLÇÜLER (CM)</Text>
+              <Text style={[styles.sectionLabelInline, { color: '#64748B' }]}>
+                {t('onboarding.optionalMeasures')}
+              </Text>
             </View>
 
             <View style={styles.dualRow}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>GÖĞÜS ÇEVRESİ</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.chestLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Opsiyonel"
+                  placeholder={t('onboarding.optionalPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.chest_cm}
-                  onChangeText={(t) => updateField('chest_cm', t)}
+                  onChangeText={(txt) => updateField('chest_cm', txt)}
                   maxLength={5}
                 />
               </View>
 
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>KALÇA ÇEVRESİ</Text>
+                <Text style={styles.inputLabel}>{t('onboarding.hipLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Opsiyonel"
+                  placeholder={t('onboarding.optionalPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
                   value={formData.hip_cm}
-                  onChangeText={(t) => updateField('hip_cm', t)}
+                  onChangeText={(txt) => updateField('hip_cm', txt)}
                   maxLength={5}
                 />
               </View>
             </View>
 
-            {/* Buton Grubu */}
             <View style={styles.buttonRow}>
-              <TouchableOpacity style={styles.secondaryButton} onPress={() => setStep(2)} activeOpacity={0.8}>
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => setStep(2)}
+                activeOpacity={0.8}
+              >
                 <Ionicons name="arrow-back" size={18} color="#064E3B" />
-                <Text style={styles.secondaryButtonText}>Geri</Text>
+                <Text style={styles.secondaryButtonText}>{t('onboarding.backBtn')}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.primaryButton, { flex: 2 }]} onPress={() => setStep(4)} activeOpacity={0.85}>
-                <Text style={styles.primaryButtonText}>Aktiviteye Geç</Text>
+              <TouchableOpacity
+                style={[styles.primaryButton, { flex: 2 }]}
+                onPress={() => setStep(4)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.primaryButtonText}>{t('onboarding.goToActivityBtn')}</Text>
                 <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
 
-            {/* Bilgileri Bilmiyorsa Sonradan Doldurma Butonu */}
-            <TouchableOpacity style={styles.skipButton} onPress={() => setStep(4)} activeOpacity={0.7}>
-              <Text style={styles.skipButtonText}>Ölçülerimi bilmiyorum, şimdilik atla</Text>
+            <TouchableOpacity
+              style={styles.skipButton}
+              onPress={() => setStep(4)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.skipButtonText}>{t('onboarding.skipMeasurementsBtn')}</Text>
               <Ionicons name="chevron-forward" size={14} color="#64748B" />
             </TouchableOpacity>
           </View>
@@ -468,15 +681,12 @@ export const OnboardingScreen = ({ navigation }: any) => {
         {step === 4 && (
           <View>
             <View style={styles.headerBox}>
-              <Text style={styles.subHeader}>YAŞAM TARZI</Text>
-              <Text style={styles.title}>Günlük Aktivite Düzeyi</Text>
-              <Text style={styles.subtitle}>
-                Spor temposu ve mesleğinizdeki hareketlilik kalori yakım katsayınızı doğrudan belirler.
-              </Text>
+              <Text style={styles.subHeader}>{t('onboarding.step4Eyebrow')}</Text>
+              <Text style={styles.title}>{t('onboarding.step4Title')}</Text>
+              <Text style={styles.subtitle}>{t('onboarding.step4Sub')}</Text>
             </View>
 
-            {/* Haftada Kaç Gün Spor */}
-            <Text style={styles.sectionLabel}>HAFTADA KAÇ GÜN SPOR YAPIYORSUNUZ?</Text>
+            <Text style={styles.sectionLabel}>{t('onboarding.workoutDaysLabel')}</Text>
             <View style={styles.frequencyRow}>
               {[0, 1, 2, 3, 4, 5, 6, 7].map((num) => {
                 const selected = formData.workout_days_per_week === num;
@@ -487,60 +697,78 @@ export const OnboardingScreen = ({ navigation }: any) => {
                     onPress={() => updateField('workout_days_per_week', num)}
                     activeOpacity={0.8}
                   >
-                    <Text style={[styles.freqButtonText, selected && styles.freqButtonTextSelected]}>{num}</Text>
+                    <Text
+                      style={[styles.freqButtonText, selected && styles.freqButtonTextSelected]}
+                    >
+                      {num}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
-            {/* Günde Kaç Saat Spor */}
             <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>GÜNLÜK ORTALAMA ANTRENMAN SÜRESİ (SAAT)</Text>
+              <Text style={styles.inputLabel}>{t('onboarding.workoutHoursLabel')}</Text>
               <TextInput
                 style={styles.textInput}
-                placeholder="Örn: 1.5"
+                placeholder={t('onboarding.workoutHoursPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 keyboardType="decimal-pad"
                 value={formData.workout_hours_per_day}
-                onChangeText={(t) => updateField('workout_hours_per_day', t)}
+                onChangeText={(txt) => updateField('workout_hours_per_day', txt)}
                 maxLength={4}
               />
             </View>
 
-            {/* Meslek Girişi */}
             <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MESLEĞİNİZ / GÜNDELİK UĞRAŞINIZ</Text>
+              <Text style={styles.inputLabel}>{t('onboarding.occupationLabel')}</Text>
               <TextInput
                 style={styles.textInput}
-                placeholder="Örn: Yazılımcı, Eczacı, Kurye, Antrenör..."
+                placeholder={t('onboarding.occupationPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 value={formData.occupation}
-                onChangeText={(t) => updateField('occupation', t)}
+                onChangeText={(txt) => updateField('occupation', txt)}
               />
             </View>
 
-            {/* İş Yerindeki Hareketlilik */}
-            <Text style={[styles.sectionLabel, { marginTop: 10 }]}>İŞ YERİNDEKİ HAREKETLİLİK SEVİYESİ</Text>
-            {[
-              { id: 'sedentary', title: 'Masa Başı / Hareketsiz', desc: 'Günün çoğunda oturarak (Ofis, Yazılım)', icon: 'laptop-outline' },
-              { id: 'light', title: 'Hafif Hareketli', desc: 'Ara sıra ayakta ve yürüme (Öğretmen, Eczacı)', icon: 'walk-outline' },
-              { id: 'moderate', title: 'Orta / Yüksek Hareketli', desc: 'Sürekli tempolu hareket (Garson, Kurye, Saha)', icon: 'bicycle-outline' },
-              { id: 'heavy', title: 'Ağır Fiziksel Emek', desc: 'Sürekli bedensel güç ve yük (İnşaat, Ağır Sanayi)', icon: 'barbell-outline' },
-            ].map((item) => {
+            <Text style={[styles.sectionLabel, { marginTop: 10 }]}>
+              {t('onboarding.workActivityLabel')}
+            </Text>
+            {(
+              [
+                { id: 'sedentary', icon: 'laptop-outline' },
+                { id: 'light', icon: 'walk-outline' },
+                { id: 'moderate', icon: 'bicycle-outline' },
+                { id: 'heavy', icon: 'barbell-outline' },
+              ] as const
+            ).map((item) => {
               const selected = formData.work_activity_level === item.id;
               return (
                 <TouchableOpacity
                   key={item.id}
-                  style={[styles.activityOptionCard, selected && styles.activityOptionCardSelected]}
+                  style={[
+                    styles.activityOptionCard,
+                    selected && styles.activityOptionCardSelected,
+                  ]}
                   onPress={() => updateField('work_activity_level', item.id)}
                   activeOpacity={0.8}
                 >
-                  <View style={[styles.activityIconBox, selected && styles.activityIconBoxSelected]}>
-                    <Ionicons name={item.icon as any} size={20} color={selected ? '#10B981' : '#64748B'} />
+                  <View
+                    style={[styles.activityIconBox, selected && styles.activityIconBoxSelected]}
+                  >
+                    <Ionicons
+                      name={item.icon as any}
+                      size={20}
+                      color={selected ? '#10B981' : '#64748B'}
+                    />
                   </View>
                   <View style={styles.cardContent}>
-                    <Text style={[styles.cardTitle, selected && styles.cardTitleSelected]}>{item.title}</Text>
-                    <Text style={styles.cardDesc}>{item.desc}</Text>
+                    <Text style={[styles.cardTitle, selected && styles.cardTitleSelected]}>
+                      {t(`onboarding.activities.${item.id}.title`)}
+                    </Text>
+                    <Text style={styles.cardDesc}>
+                      {t(`onboarding.activities.${item.id}.desc`)}
+                    </Text>
                   </View>
                   <Ionicons
                     name={selected ? 'radio-button-on' : 'radio-button-off'}
@@ -551,11 +779,14 @@ export const OnboardingScreen = ({ navigation }: any) => {
               );
             })}
 
-            {/* Kaydet ve Başlat */}
             <View style={styles.buttonRow}>
-              <TouchableOpacity style={styles.secondaryButton} onPress={() => setStep(3)} activeOpacity={0.8}>
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => setStep(3)}
+                activeOpacity={0.8}
+              >
                 <Ionicons name="arrow-back" size={18} color="#064E3B" />
-                <Text style={styles.secondaryButtonText}>Geri</Text>
+                <Text style={styles.secondaryButtonText}>{t('onboarding.backBtn')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.primaryButton, { flex: 2 }]}
@@ -567,7 +798,7 @@ export const OnboardingScreen = ({ navigation }: any) => {
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <>
-                    <Text style={styles.primaryButtonText}>DietCo AI Planımı Başlat</Text>
+                    <Text style={styles.primaryButtonText}>{t('onboarding.startPlanBtn')}</Text>
                     <Ionicons name="checkmark-done" size={18} color="#FFFFFF" />
                   </>
                 )}
@@ -663,7 +894,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
 
-  /* Seçenek Kartları */
   optionCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -712,7 +942,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 
-  /* Cinsiyet */
   genderRow: {
     flexDirection: 'row',
     gap: 12,
@@ -743,7 +972,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  /* Form Girdileri */
   inputGroup: {
     marginBottom: 16,
   },
@@ -798,7 +1026,6 @@ const styles = StyleSheet.create({
     gap: 12,
   },
 
-  /* Sıklık Butonları (0-7) */
   frequencyRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -827,7 +1054,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* Aktivite Seviyesi Seçenekleri */
   activityOptionCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -855,7 +1081,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#D1FAE5',
   },
 
-  /* Butonlar */
   buttonRow: {
     flexDirection: 'row',
     gap: 12,

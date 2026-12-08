@@ -27,6 +27,7 @@ import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
+import { useTranslation } from 'react-i18next';
 
 import { useUserStore } from '@/store/userStore';
 import { useChat, type ChatMessage } from '@/api/queries';
@@ -35,6 +36,133 @@ import { api } from '@/api/client';
 import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 
 const { width, height } = Dimensions.get('window');
+
+const CHAT_TR = {
+  chat: {
+    defaultFriendName: 'Dostum',
+    newChatTitle: 'Yeni Sohbet',
+    genericChatTitle: 'Sohbet',
+    deleteChatTitle: 'Sohbeti Sil',
+    deleteChatDesc: 'Bu sohbet kaydı kalıcı olarak silinecek.',
+    cancel: 'Vazgeç',
+    delete: 'Sil',
+    upgradeSuccessTitle: 'Tebrikler! 🎉',
+    upgradeSuccessDesc: 'DietCo PRO aktif edildi. Tüm koçluk özellikleri sınırsız!',
+    errorTitle: 'Hata',
+    upgradeErrorDesc: 'Üyelik yükseltilemedi: {{error}}',
+    fallbackReply: 'Mesajını aldım ama şu an cevap oluşturamadım. Lütfen tekrar dener misin?',
+    defaultMealName: 'Öğün',
+    networkErrorReply:
+      'Bağlantı sorunu yüzünden mesajın ulaşmadı, bu yüzden hiçbir şey kaydedilmedi. Bağlantını kontrol edip tekrar dener misin, {{name}}?',
+    upgradeProBtn: "PRO'ya Geç",
+    newBtn: 'Yeni',
+    bannerTitle: "DietCo PRO'ya Geç",
+    bannerSub: 'Sınırsız koçluk ve analiz için kilidi aç!',
+    bannerInspect: 'İncele',
+    heroGreeting: 'Sorabilirsiniz, {{name}}.',
+    heroSub: 'Beslenme hedefin, kalori dengesi veya pratik tarifler hakkında konuşalım.',
+    thinking: 'Koç hazırlıyor…',
+    inputPlaceholder: "DietCo AI'a bir şey sor…",
+    historyTitle: 'Sohbet Geçmişi',
+    startNewChat: 'Yeni Sohbet Başlat',
+    untitledChat: 'İsimsiz Sohbet',
+    nutritionSummaryBadge: 'BESİN ÖZETİ',
+    savedPill: '✓ Kaydedildi',
+    calLabel: 'KALORİ',
+    proLabel: 'PROTEİN',
+    carbLabel: 'KARB',
+    fatLabel: 'YAĞ',
+    gramUnit: 'gram',
+    suggestions: {
+      weight_gain: [
+        'İştahım yokken temiz kalori nasıl artırabilirim?',
+        'Gece yatmadan önce ne yemem kilo aldırır?',
+        'Bütçemi yormayacak yüksek kalorili ara öğün öner',
+      ],
+      fat_loss: [
+        'Kilo verirken kas kaybetmemek için ne yapmalıyım?',
+        'Tatlı krizlerini bastırmak için pratik ara öğün',
+        'Açlık hissettiğimde kalorisi sıfıra yakın ne yiyebilirim?',
+      ],
+      muscle_gain: [
+        'Bugün pratik ve yüksek proteinli ne yiyebilirim?',
+        'Antrenmandan hemen önce ve sonra ne tüketmeliyim?',
+        'Kas kütlemi artırırken yağlanmayı nasıl önlerim?',
+      ],
+      maintain: [
+        'Hafta sonu kaçamağı yaptım, bugün nasıl dengelemeliyim?',
+        'Bütçeme uygun dengeli bir gün menüsü önerir misin?',
+        'Günlük su ve lif ihtiyacımı nasıl tamamlarım?',
+      ],
+    },
+  },
+};
+
+const CHAT_EN = {
+  chat: {
+    defaultFriendName: 'Friend',
+    newChatTitle: 'New Chat',
+    genericChatTitle: 'Chat',
+    deleteChatTitle: 'Delete Chat',
+    deleteChatDesc: 'This chat history will be permanently deleted.',
+    cancel: 'Cancel',
+    delete: 'Delete',
+    upgradeSuccessTitle: 'Congrats! 🎉',
+    upgradeSuccessDesc: 'DietCo PRO is now active. All coaching features are unlimited!',
+    errorTitle: 'Error',
+    upgradeErrorDesc: 'Could not upgrade membership: {{error}}',
+    fallbackReply: "I received your message, but couldn't generate a reply right now. Please try again.",
+    defaultMealName: 'Meal',
+    networkErrorReply:
+      'Your message could not be delivered due to a connection issue, so nothing was logged. Please check your connection and try again, {{name}}?',
+    upgradeProBtn: 'Go PRO',
+    newBtn: 'New',
+    bannerTitle: 'Upgrade to DietCo PRO',
+    bannerSub: 'Unlock unlimited coaching and smart nutrition analysis!',
+    bannerInspect: 'Explore',
+    heroGreeting: 'Ask away, {{name}}.',
+    heroSub: "Let's talk about your nutrition goals, calorie balance, or quick recipes.",
+    thinking: 'Coach is thinking…',
+    inputPlaceholder: 'Ask DietCo AI anything…',
+    historyTitle: 'Chat History',
+    startNewChat: 'Start New Chat',
+    untitledChat: 'Untitled Chat',
+    nutritionSummaryBadge: 'NUTRITION SUMMARY',
+    savedPill: '✓ Logged',
+    calLabel: 'CALORIES',
+    proLabel: 'PROTEIN',
+    carbLabel: 'CARBS',
+    fatLabel: 'FAT',
+    gramUnit: 'grams',
+    suggestions: {
+      weight_gain: [
+        'How can I increase clean calories when I have low appetite?',
+        'What should I eat before bed to support healthy weight gain?',
+        'Suggest a budget-friendly high-calorie snack',
+      ],
+      fat_loss: [
+        'How do I avoid losing muscle while losing fat?',
+        'Quick snack ideas to beat sweet cravings',
+        'What near-zero calorie foods can I eat when hungry?',
+      ],
+      muscle_gain: [
+        'What quick, high-protein meal can I eat today?',
+        'What should I eat right before and after training?',
+        'How can I build muscle mass while minimizing fat gain?',
+      ],
+      maintain: [
+        'I had a weekend cheat meal, how should I balance today?',
+        'Can you suggest a budget-friendly balanced daily menu?',
+        'How can I meet my daily water and fiber goals?',
+      ],
+    },
+  },
+};
+
+try {
+  i18n.addResourceBundle('tr', 'translation', CHAT_TR, true, true);
+  i18n.addResourceBundle('en', 'translation', CHAT_EN, true, true);
+} catch (_) {}
 
 interface MacroItemData {
   food_name: string;
@@ -64,29 +192,6 @@ interface ChatSession {
   createdAt: number;
   messages: ExtendedChatMessage[];
 }
-
-const GOAL_SUGGESTIONS: Record<string, string[]> = {
-  weight_gain: [
-    'İştahım yokken temiz kalori nasıl artırabilirim?',
-    'Gece yatmadan önce ne yemem kilo aldırır?',
-    'Bütçemi yormayacak yüksek kalorili ara öğün öner',
-  ],
-  fat_loss: [
-    'Kilo verirken kas kaybetmemek için ne yapmalıyım?',
-    'Tatlı krizlerini bastırmak için pratik ara öğün',
-    'Açlık hissettiğimde kalorisi sıfıra yakın ne yiyebilirim?',
-  ],
-  muscle_gain: [
-    'Bugün pratik ve yüksek proteinli ne yiyebilirim?',
-    'Antrenmandan hemen önce ve sonra ne tüketmeliyim?',
-    'Kas kütlemi artırırken yağlanmayı nasıl önlerim?',
-  ],
-  maintain: [
-    'Hafta sonu kaçamağı yaptım, bugün nasıl dengelemeliyim?',
-    'Bütçeme uygun dengeli bir gün menüsü önerir misin?',
-    'Günlük su ve lif ihtiyacımı nasıl tamamlarım?',
-  ],
-};
 
 function DynamicAmbientBackground() {
   const orbAnim1 = useRef(new Animated.Value(0)).current;
@@ -306,6 +411,7 @@ function SuggestionCard({ text, onPress }: { text: string; onPress: () => void }
 }
 
 export function ChatScreen() {
+  const { t, i18n: i18nInstance } = useTranslation();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const user = useUserStore((s: any) => s.user);
@@ -315,26 +421,13 @@ export function ChatScreen() {
   const chat = useChat(userId);
   const queryClient = useQueryClient();
 
-  const [currentLang, setCurrentLang] = useState<AppLanguage>(
-    i18n.language?.startsWith('en') ? 'en' : 'tr'
-  );
-
-  useEffect(() => {
-    const onLangChanged = (lng: string) => {
-      setCurrentLang(lng?.startsWith('en') ? 'en' : 'tr');
-    };
-    i18n.on('languageChanged', onLangChanged);
-    return () => {
-      i18n.off('languageChanged', onLangChanged);
-    };
-  }, []);
+  const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
 
   const handleToggleLanguage = async (lang: AppLanguage) => {
     if (lang === currentLang) return;
     try {
       Haptics?.selectionAsync?.();
     } catch (_) {}
-    setCurrentLang(lang);
     await changeAppLanguage(lang);
   };
 
@@ -365,13 +458,19 @@ export function ChatScreen() {
   }, []);
 
   const firstName = useMemo(() => {
-    if (!user?.name) return 'Dostum';
+    if (!user?.name) return t('chat.defaultFriendName');
     return user.name.trim().split(' ')[0];
-  }, [user?.name]);
+  }, [user?.name, t]);
 
   const suggestions = useMemo(() => {
-    return GOAL_SUGGESTIONS[user?.goal || ''] || GOAL_SUGGESTIONS.muscle_gain;
-  }, [user?.goal]);
+    const goalKey = (user?.goal || 'muscle_gain') as keyof typeof CHAT_TR.chat.suggestions;
+    const translated = t(`chat.suggestions.${goalKey}`, { returnObjects: true }) as unknown as string[];
+    if (Array.isArray(translated) && translated.length > 0) {
+      return translated;
+    }
+    const dict = currentLang === 'en' ? CHAT_EN.chat.suggestions : CHAT_TR.chat.suggestions;
+    return dict[goalKey] || dict.muscle_gain;
+  }, [user?.goal, currentLang, t]);
 
   const currentSession = useMemo(() => {
     return sessions.find((s) => s.id === activeSessionId) || null;
@@ -410,11 +509,11 @@ export function ChatScreen() {
   const startNewChat = () => {
     try {
       Haptics?.impactAsync?.(Haptics.ImpactFeedbackStyle.Light);
-    } catch (_) { }
+    } catch (_) {}
 
     const newSession: ChatSession = {
       id: Date.now().toString(),
-      title: 'Yeni Sohbet',
+      title: t('chat.newChatTitle'),
       createdAt: Date.now(),
       messages: [],
     };
@@ -425,10 +524,10 @@ export function ChatScreen() {
   };
 
   const deleteSession = (sessionId: string) => {
-    Alert.alert('Sohbeti Sil', 'Bu sohbet kaydı kalıcı olarak silinecek.', [
-      { text: 'Vazgeç', style: 'cancel' },
+    Alert.alert(t('chat.deleteChatTitle'), t('chat.deleteChatDesc'), [
+      { text: t('chat.cancel'), style: 'cancel' },
       {
-        text: 'Sil',
+        text: t('chat.delete'),
         style: 'destructive',
         onPress: () => {
           const filtered = sessions.filter((s) => s.id !== sessionId);
@@ -451,16 +550,19 @@ export function ChatScreen() {
 
   const handleUpgradeSuccess = async () => {
     try {
-      await api.post('/api/auth/upgrade', { userId });
+      await api.post('/api/auth/upgrade', { userId, language: currentLang });
       if (typeof setPremium === 'function') {
         await setPremium();
       }
       useUserStore.setState((prev: any) => ({
         user: { ...prev.user, is_premium: true },
       }));
-      Alert.alert('Tebrikler! 🎉', 'DietCo PRO aktif edildi. Tüm koçluk özellikleri sınırsız!');
+      Alert.alert(t('chat.upgradeSuccessTitle'), t('chat.upgradeSuccessDesc'));
     } catch (e: any) {
-      Alert.alert('Hata', 'Üyelik yükseltilemedi: ' + (e?.message || ''));
+      Alert.alert(
+        t('chat.errorTitle'),
+        t('chat.upgradeErrorDesc', { error: e?.message || '' })
+      );
     }
   };
 
@@ -470,7 +572,7 @@ export function ChatScreen() {
 
     try {
       Haptics?.impactAsync?.(Haptics.ImpactFeedbackStyle.Medium);
-    } catch (_) { }
+    } catch (_) {}
 
     const userMsg: ExtendedChatMessage = { role: 'user', content };
     const currentMsgs = currentSession ? currentSession.messages : [];
@@ -479,7 +581,7 @@ export function ChatScreen() {
     const sessionTitle =
       currentMsgs.length === 0
         ? content.slice(0, 24) + (content.length > 24 ? '…' : '')
-        : currentSession?.title || 'Sohbet';
+        : currentSession?.title || t('chat.genericChatTitle');
 
     const updatedSessions = sessions.map((s) =>
       s.id === activeSessionId
@@ -508,13 +610,13 @@ export function ChatScreen() {
 
       try {
         Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Success);
-      } catch (_) { }
+      } catch (_) {}
 
       if (res?.user) {
         try {
           if (typeof setUser === 'function') setUser(res.user);
           useUserStore.setState({ user: res.user });
-        } catch (_) { }
+        } catch (_) {}
       }
 
       const savedCount = Array.isArray(res?.loggedItems)
@@ -526,8 +628,7 @@ export function ChatScreen() {
         queryClient.invalidateQueries();
       }
 
-      const replyContent =
-        res?.reply || 'Mesajını aldım ama şu an cevap oluşturamadım. Lütfen tekrar dener misin?';
+      const replyContent = res?.reply || t('chat.fallbackReply');
 
       const computedMacroSummary: MacroSummaryData | null = res?.macroSummary
         ? res.macroSummary
@@ -535,7 +636,7 @@ export function ChatScreen() {
         ? {
             items: [
               {
-                food_name: res.loggedItem.food_name || 'Öğün',
+                food_name: res.loggedItem.food_name || t('chat.defaultMealName'),
                 calories: Number(res.loggedItem.calories || 0),
                 protein_g: Number(res.loggedItem.protein_g || 0),
                 carbs_g: Number(res.loggedItem.carbs_g || 0),
@@ -582,7 +683,7 @@ export function ChatScreen() {
 
         try {
           Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Warning);
-        } catch (_) { }
+        } catch (_) {}
 
         setPaywallVisible(true);
         return;
@@ -590,7 +691,7 @@ export function ChatScreen() {
 
       console.log('🔴 Chat Bağlantı Hatası:', err?.message);
 
-      const errorReply = `Bağlantı sorunu yüzünden mesajın ulaşmadı, bu yüzden hiçbir şey kaydedilmedi. Bağlantını kontrol edip tekrar dener misin, ${firstName}?`;
+      const errorReply = t('chat.networkErrorReply', { name: firstName });
       const withError: ExtendedChatMessage[] = [
         ...newMessages,
         { role: 'assistant', content: errorReply },
@@ -646,7 +747,7 @@ export function ChatScreen() {
                   activeOpacity={0.8}
                 >
                   <Ionicons name="sparkles" size={12} color="#FFFFFF" />
-                  <Text style={styles.headerProCtaText}>PRO'ya Geç</Text>
+                  <Text style={styles.headerProCtaText}>{t('chat.upgradeProBtn')}</Text>
                 </TouchableOpacity>
               )}
 
@@ -678,7 +779,7 @@ export function ChatScreen() {
                 style={styles.newChatGlassBtn}
               >
                 <Ionicons name="add" size={18} color="#059669" />
-                <Text style={styles.newChatGlassText}>Yeni</Text>
+                <Text style={styles.newChatGlassText}>{t('chat.newBtn')}</Text>
               </Pressable>
 
               <Pressable
@@ -716,19 +817,19 @@ export function ChatScreen() {
                     <Ionicons name="sparkles" size={15} color="#047857" />
                   </View>
                   <View style={styles.upgradeTextContainer}>
-                    <Text style={styles.upgradeBannerTitle}>DietCo PRO'ya Geç</Text>
+                    <Text style={styles.upgradeBannerTitle}>{t('chat.bannerTitle')}</Text>
                     <Text
                       style={styles.upgradeBannerSub}
                       numberOfLines={1}
                       ellipsizeMode="tail"
                     >
-                      Sınırsız koçluk ve analiz için kilidi aç!
+                      {t('chat.bannerSub')}
                     </Text>
                   </View>
                 </View>
 
                 <View style={styles.upgradeArrowBtn}>
-                  <Text style={styles.upgradeArrowText}>İncele</Text>
+                  <Text style={styles.upgradeArrowText}>{t('chat.bannerInspect')}</Text>
                   <Ionicons name="chevron-forward" size={13} color="#047857" />
                 </View>
               </LinearGradient>
@@ -758,11 +859,9 @@ export function ChatScreen() {
                   </View>
 
                   <Text style={styles.heroGreetingText}>
-                    Sorabilirsiniz, {firstName}.
+                    {t('chat.heroGreeting', { name: firstName })}
                   </Text>
-                  <Text style={styles.heroSubText}>
-                    Beslenme hedefin, kalori dengesi veya pratik tarifler hakkında konuşalım.
-                  </Text>
+                  <Text style={styles.heroSubText}>{t('chat.heroSub')}</Text>
 
                   <View style={styles.heroSuggestions}>
                     {suggestions.map((s, idx) => (
@@ -791,7 +890,7 @@ export function ChatScreen() {
                   <View style={styles.loadingRow}>
                     <View style={styles.loadingGlassBox}>
                       <ActivityIndicator size="small" color="#059669" />
-                      <Text style={styles.loadingText}>Koç hazırlıyor…</Text>
+                      <Text style={styles.loadingText}>{t('chat.thinking')}</Text>
                     </View>
                   </View>
                 )}
@@ -802,7 +901,7 @@ export function ChatScreen() {
           <View style={[styles.inputWrapper, { paddingBottom: isKeyboardVisible ? 6 : 100 }]}>
             <BlurView intensity={70} tint="light" style={styles.floatingInputBar}>
               <TextInput
-                placeholder="DietCo AI'a bir şey sor…"
+                placeholder={t('chat.inputPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 value={draft}
                 onChangeText={setDraft}
@@ -831,7 +930,7 @@ export function ChatScreen() {
         >
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Sohbet Geçmişi</Text>
+              <Text style={styles.modalTitle}>{t('chat.historyTitle')}</Text>
               <Pressable
                 onPress={() => setHistoryModalVisible(false)}
                 hitSlop={12}
@@ -843,7 +942,7 @@ export function ChatScreen() {
 
             <Pressable onPress={startNewChat} style={styles.modalNewChatBtn}>
               <Ionicons name="add-circle" size={22} color="#059669" />
-              <Text style={styles.modalNewChatText}>Yeni Sohbet Başlat</Text>
+              <Text style={styles.modalNewChatText}>{t('chat.startNewChat')}</Text>
             </Pressable>
 
             <ScrollView style={{ flex: 1, marginTop: 14 }}>
@@ -876,7 +975,7 @@ export function ChatScreen() {
                           isSelected && { color: '#059669', fontWeight: '700' },
                         ]}
                       >
-                        {sess.title || 'İsimsiz Sohbet'}
+                        {sess.title || t('chat.untitledChat')}
                       </Text>
                     </Pressable>
 
@@ -905,6 +1004,7 @@ export function ChatScreen() {
 }
 
 function MacroNutritionCard({ summary }: { summary: MacroSummaryData }) {
+  const { t } = useTranslation();
   const { items = [], total } = summary;
   if (!total) return null;
 
@@ -913,15 +1013,15 @@ function MacroNutritionCard({ summary }: { summary: MacroSummaryData }) {
       <View style={styles.macroCardTopRow}>
         <View style={styles.macroCardBadge}>
           <Ionicons name="nutrition" size={12} color="#059669" />
-          <Text style={styles.macroCardBadgeText}>BESİN ÖZETİ</Text>
+          <Text style={styles.macroCardBadgeText}>{t('chat.nutritionSummaryBadge')}</Text>
         </View>
-        <Text style={styles.macroSavedPill}>✓ Kaydedildi</Text>
+        <Text style={styles.macroSavedPill}>{t('chat.savedPill')}</Text>
       </View>
 
       {/* 4'lü Makro Grid */}
       <View style={styles.macroGridRow}>
         <View style={[styles.macroBox, styles.macroBoxCal]}>
-          <Text style={styles.macroBoxLabel}>KALORİ</Text>
+          <Text style={styles.macroBoxLabel}>{t('chat.calLabel')}</Text>
           <Text style={[styles.macroBoxValue, { color: '#047857' }]}>
             {Math.round(total.calories)}
           </Text>
@@ -929,27 +1029,27 @@ function MacroNutritionCard({ summary }: { summary: MacroSummaryData }) {
         </View>
 
         <View style={[styles.macroBox, styles.macroBoxPro]}>
-          <Text style={styles.macroBoxLabel}>PROTEİN</Text>
+          <Text style={styles.macroBoxLabel}>{t('chat.proLabel')}</Text>
           <Text style={[styles.macroBoxValue, { color: '#0369A1' }]}>
             {Number(total.protein_g || 0).toFixed(1)}
           </Text>
-          <Text style={styles.macroBoxUnit}>gram</Text>
+          <Text style={styles.macroBoxUnit}>{t('chat.gramUnit')}</Text>
         </View>
 
         <View style={[styles.macroBox, styles.macroBoxCarb]}>
-          <Text style={styles.macroBoxLabel}>KARB</Text>
+          <Text style={styles.macroBoxLabel}>{t('chat.carbLabel')}</Text>
           <Text style={[styles.macroBoxValue, { color: '#B45309' }]}>
             {Number(total.carbs_g || 0).toFixed(1)}
           </Text>
-          <Text style={styles.macroBoxUnit}>gram</Text>
+          <Text style={styles.macroBoxUnit}>{t('chat.gramUnit')}</Text>
         </View>
 
         <View style={[styles.macroBox, styles.macroBoxFat]}>
-          <Text style={styles.macroBoxLabel}>YAĞ</Text>
+          <Text style={styles.macroBoxLabel}>{t('chat.fatLabel')}</Text>
           <Text style={[styles.macroBoxValue, { color: '#BE123C' }]}>
             {Number(total.fats_g || 0).toFixed(1)}
           </Text>
-          <Text style={styles.macroBoxUnit}>gram</Text>
+          <Text style={styles.macroBoxUnit}>{t('chat.gramUnit')}</Text>
         </View>
       </View>
 
@@ -969,7 +1069,9 @@ function MacroNutritionCard({ summary }: { summary: MacroSummaryData }) {
                   {item.food_name}
                 </Text>
                 <Text style={styles.macroItemSub}>
-                  P: {Number(item.protein_g || 0).toFixed(1)}g · K: {Number(item.carbs_g || 0).toFixed(1)}g · Y: {Number(item.fats_g || 0).toFixed(1)}g
+                  P: {Number(item.protein_g || 0).toFixed(1)}g · C:{' '}
+                  {Number(item.carbs_g || 0).toFixed(1)}g · F:{' '}
+                  {Number(item.fats_g || 0).toFixed(1)}g
                 </Text>
               </View>
               <Text style={styles.macroItemKcal}>{Math.round(item.calories || 0)} kcal</Text>
@@ -1293,8 +1395,21 @@ const styles = StyleSheet.create({
   upgradeArrowText: { fontSize: 11, fontWeight: '800', color: '#047857' },
 
   heroScrollContainer: { flexGrow: 1, justifyContent: 'center', paddingBottom: 20 },
-  heroCenterContainer: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 10, zIndex: 1 },
-  heroGlowWrapper: { position: 'relative', alignItems: 'center', justifyContent: 'center', marginBottom: 18, width: 100, height: 100 },
+  heroCenterContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    zIndex: 1,
+  },
+  heroGlowWrapper: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+    width: 100,
+    height: 100,
+  },
   glowHaloSoft: {
     position: 'absolute',
     width: 100,
@@ -1328,8 +1443,21 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 12,
   },
-  heroGreetingText: { fontSize: 25, fontWeight: '700', color: '#0F172A', textAlign: 'center', letterSpacing: -0.4 },
-  heroSubText: { fontSize: 13.5, color: '#64748B', textAlign: 'center', marginTop: 6, lineHeight: 20, paddingHorizontal: 12 },
+  heroGreetingText: {
+    fontSize: 25,
+    fontWeight: '700',
+    color: '#0F172A',
+    textAlign: 'center',
+    letterSpacing: -0.4,
+  },
+  heroSubText: {
+    fontSize: 13.5,
+    color: '#64748B',
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 20,
+    paddingHorizontal: 12,
+  },
   heroSuggestions: { width: '100%', marginTop: 22, gap: 10 },
   heroSuggestionCard: {
     flexDirection: 'row',
@@ -1355,7 +1483,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: 3,
   },
-  suggestionSparkleDot: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  suggestionSparkleDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   heroSuggestionText: { color: '#334155', fontSize: 13, fontWeight: '600', flex: 1 },
   messagesScroll: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, zIndex: 1 },
   userBubbleWrapper: { flexDirection: 'row', justifyContent: 'flex-end', marginVertical: 6 },
@@ -1388,7 +1523,14 @@ const styles = StyleSheet.create({
   },
   assistantTopAccent: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
   assistantHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8, marginTop: 4 },
-  assistantIconGlow: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  assistantIconGlow: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   assistantBadgeText: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 0.8 },
   assistantBodyText: { fontSize: 14.5, color: '#1E293B', lineHeight: 22, flex: 1 },
   bulletRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingLeft: 4 },
@@ -1538,7 +1680,14 @@ const styles = StyleSheet.create({
     elevation: 6,
     overflow: 'hidden',
   },
-  inputField: { flex: 1, fontSize: 15, color: '#0F172A', paddingHorizontal: 4, maxHeight: 90, minHeight: 24 },
+  inputField: {
+    flex: 1,
+    fontSize: 15,
+    color: '#0F172A',
+    paddingHorizontal: 4,
+    maxHeight: 90,
+    minHeight: 24,
+  },
   sendButtonGlow: {
     width: 36,
     height: 36,
@@ -1552,7 +1701,14 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
   },
   modalContainer: { flex: 1, backgroundColor: '#F8FAFC', paddingHorizontal: 20 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 18, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
   modalTitle: { fontSize: 19, fontWeight: '800', color: '#0F172A' },
   modalCloseBtn: { padding: 6 },
   modalNewChatBtn: {

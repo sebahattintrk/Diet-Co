@@ -18,9 +18,206 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
+import { useTranslation } from 'react-i18next';
 
 import { useUserStore } from '../store/userStore';
 import { api } from '../api/client';
+import i18n, { AppLanguage, changeAppLanguage } from '../i18n';
+
+const PROFILE_TR = {
+  profile: {
+    eyebrow: 'KİŞİSEL PROFİL',
+    screenTitle: 'Hesap & Durum',
+    proMember: 'PRO ÜYE',
+    activeAccount: 'AKTİF HESAP',
+    defaultName: 'Kullanıcı',
+    goalLabel: 'Hedef',
+    adminTag: 'YÖNETİCİ',
+    heightLabel: 'BOY',
+    currentWeightLabel: 'GÜNCEL KİLO',
+    dynamicAgeLabel: 'DİNAMİK YAŞ',
+    ageUnit: 'yaş',
+    aiSyncTitle: 'DietCo Canlı Kilo Takibi',
+    liveActive: 'Aktif',
+    aiSyncBodyBefore: 'Kilonu güncellemek için forma gerek yok. AI Koç sekmesine ',
+    aiSyncQuote1: '"2 kilo verdim"',
+    aiSyncOr: ' veya ',
+    aiSyncQuote2: '"55 kiloya düştüm"',
+    aiSyncBodyAfter: ' yazman yeterlidir.',
+    aiSyncFooter: 'Yeni kilonuz veritabanına otomatik işlenir, hedefleriniz revize edilir.',
+    measurementsSection: 'VÜCUT ÖLÇÜLERİ VE AKTİVİTE',
+    editBtn: 'Düzenle',
+    waistLabel: 'Bel',
+    armLabel: 'Kol',
+    shoulderLabel: 'Omuz',
+    rightLegLabel: 'Sağ Bacak',
+    leftLegLabel: 'Sol Bacak',
+    weeklyWorkoutLabel: 'Haftalık Spor',
+    daysUnit: '{{count}} gün',
+    couponTitle: 'Promosyon / Kupon Kodu',
+    couponSub: 'Kupon kodunu girerek PRO üyeliği anında aktif et',
+    feedbackTitle: 'Geri Bildirim & Destek',
+    feedbackSub: 'Aklınıza takılan soruları bize doğrudan iletin',
+    adminPanelTag: 'YÖNETİCİ PANELİ',
+    adminStatsTitle: 'Kupon & Satın Alım İstatistikleri',
+    adminStatsSub: 'Oluşturduğun kuponlarla kaç kişinin PRO üyeliğe geçtiğini gör.',
+    adminEmpty: 'Tanımlı kupon bulunmuyor.',
+    adminDaysPro: '{{days}} Günlük PRO',
+    adminUnlimited: 'Sınırsız',
+    adminMaxUses: 'Maks: {{max}} Kişi',
+    adminPurchaseLabel: 'Satın Alım / Kişi',
+    logoutBtn: 'Oturumu Kapat',
+    deleteAccountBtn: 'Hesabımı ve Tüm Verilerimi Kalıcı Olarak Sil',
+    versionFooter: 'DietCo AI Engine • Sürüm 1.0.4',
+    editModalTitle: 'Vücut Ölçülerini Güncelle',
+    waistInput: 'Bel (cm)',
+    armInput: 'Kol (cm)',
+    shoulderInput: 'Omuz (cm)',
+    weeklyWorkoutInput: 'Haftalık Spor',
+    saveBtn: 'Kaydet',
+    savedAlertTitle: 'Harika! 🎉',
+    savedAlertDesc: 'Vücut ölçülerin güncellendi.',
+    errorTitle: 'Hata',
+    saveErrorDesc: 'Ölçüler kaydedilemedi.',
+    couponModalTitle: 'Promosyon Kodu Kullan',
+    couponModalSub: 'Kupon kodunuzu girerek PRO üyeliği aktif edin.',
+    couponPlaceholder: 'Örn: DIETCOPRO',
+    applyCouponBtn: "Uygula ve PRO'ya Geç",
+    warnTitle: 'Uyarı',
+    couponEmptyWarn: 'Lütfen geçerli bir kupon kodu giriniz.',
+    congratsTitle: 'Tebrikler! 🎉',
+    couponSuccessDefault: 'DietCo PRO üyeliğiniz aktif edildi!',
+    invalidCouponTitle: 'Geçersiz Kupon',
+    invalidCouponDesc: 'Kupon uygulanamadı.',
+    feedbackModalTitle: 'Destek & İletişim',
+    subjectPlaceholder: 'Konu',
+    messagePlaceholder: 'Mesajınız...',
+    sendBtn: 'Gönder',
+    missingInfoTitle: 'Eksik Bilgi',
+    feedbackMissingDesc: 'Lütfen konu ve açıklama giriniz.',
+    feedbackSentTitle: 'Geri Bildirim Alındı! 🚀',
+    feedbackSentDesc: 'Mesajınız ekibimize iletildi.',
+    feedbackErrorDesc: 'Mesaj iletilemedi.',
+    logoutTitle: 'Çıkış Yap',
+    logoutDesc: 'Hesabınızdan çıkış yapmak istediğinize emin misiniz?',
+    cancelBtn: 'Vazgeç',
+    deleteTitle: 'Hesabını ve Verilerini Sil',
+    deleteDesc: 'Tüm kayıtların kalıcı olarak silinecektir.',
+    confirmDeleteBtn: 'Kalıcı Olarak Sil',
+    deletedTitle: 'Hesap Silindi',
+    deletedDesc: 'Hesabınız başarıyla silindi.',
+    genericErrorDesc: 'Hata oluştu',
+    goals: {
+      fat_loss: 'Kilo Verme',
+      weight_loss: 'Kilo Verme',
+      muscle_gain: 'Kas Kazanımı',
+      weight_gain: 'Kilo Alma',
+      maintain: 'Formu Koruma',
+      maintenance: 'Formu Koruma',
+      recomp: 'Vücut Rekompozisyonu',
+    },
+  },
+};
+
+const PROFILE_EN = {
+  profile: {
+    eyebrow: 'PERSONAL PROFILE',
+    screenTitle: 'Account & Status',
+    proMember: 'PRO MEMBER',
+    activeAccount: 'ACTIVE ACCOUNT',
+    defaultName: 'User',
+    goalLabel: 'Goal',
+    adminTag: 'ADMIN',
+    heightLabel: 'HEIGHT',
+    currentWeightLabel: 'CURRENT WEIGHT',
+    dynamicAgeLabel: 'DYNAMIC AGE',
+    ageUnit: 'yrs',
+    aiSyncTitle: 'DietCo Live Weight Tracking',
+    liveActive: 'Active',
+    aiSyncBodyBefore: 'No forms needed to update your weight. Simply type ',
+    aiSyncQuote1: '"I lost 2 kg"',
+    aiSyncOr: ' or ',
+    aiSyncQuote2: '"I am down to 55 kg"',
+    aiSyncBodyAfter: ' in the AI Coach tab.',
+    aiSyncFooter: 'Your new weight is automatically saved and your targets are recalibrated.',
+    measurementsSection: 'BODY MEASUREMENTS & ACTIVITY',
+    editBtn: 'Edit',
+    waistLabel: 'Waist',
+    armLabel: 'Arm',
+    shoulderLabel: 'Shoulders',
+    rightLegLabel: 'Right Thigh',
+    leftLegLabel: 'Left Thigh',
+    weeklyWorkoutLabel: 'Weekly Workouts',
+    daysUnit: '{{count}} days',
+    couponTitle: 'Promo / Coupon Code',
+    couponSub: 'Enter a promo code to unlock PRO membership instantly',
+    feedbackTitle: 'Feedback & Support',
+    feedbackSub: 'Send your questions or suggestions directly to our team',
+    adminPanelTag: 'ADMIN PANEL',
+    adminStatsTitle: 'Coupon & Conversion Stats',
+    adminStatsSub: 'See how many users upgraded to PRO using your promo codes.',
+    adminEmpty: 'No promo codes found.',
+    adminDaysPro: '{{days}}-Day PRO',
+    adminUnlimited: 'Unlimited',
+    adminMaxUses: 'Max: {{max}} Users',
+    adminPurchaseLabel: 'Redemptions',
+    logoutBtn: 'Log Out',
+    deleteAccountBtn: 'Permanently Delete My Account & Data',
+    versionFooter: 'DietCo AI Engine • Version 1.0.4',
+    editModalTitle: 'Update Body Measurements',
+    waistInput: 'Waist (cm)',
+    armInput: 'Arm (cm)',
+    shoulderInput: 'Shoulders (cm)',
+    weeklyWorkoutInput: 'Workouts / Week',
+    saveBtn: 'Save',
+    savedAlertTitle: 'Awesome! 🎉',
+    savedAlertDesc: 'Your body measurements have been updated.',
+    errorTitle: 'Error',
+    saveErrorDesc: 'Could not save measurements.',
+    couponModalTitle: 'Redeem Promo Code',
+    couponModalSub: 'Enter your coupon code to activate PRO membership.',
+    couponPlaceholder: 'e.g. DIETCOPRO',
+    applyCouponBtn: 'Apply & Unlock PRO',
+    warnTitle: 'Notice',
+    couponEmptyWarn: 'Please enter a valid coupon code.',
+    congratsTitle: 'Congratulations! 🎉',
+    couponSuccessDefault: 'Your DietCo PRO membership is now active!',
+    invalidCouponTitle: 'Invalid Coupon',
+    invalidCouponDesc: 'Could not redeem coupon.',
+    feedbackModalTitle: 'Support & Contact',
+    subjectPlaceholder: 'Subject',
+    messagePlaceholder: 'Your message...',
+    sendBtn: 'Send',
+    missingInfoTitle: 'Missing Information',
+    feedbackMissingDesc: 'Please enter both a subject and a message.',
+    feedbackSentTitle: 'Feedback Received! 🚀',
+    feedbackSentDesc: 'Your message has been sent to our team.',
+    feedbackErrorDesc: 'Could not send message.',
+    logoutTitle: 'Log Out',
+    logoutDesc: 'Are you sure you want to log out of your account?',
+    cancelBtn: 'Cancel',
+    deleteTitle: 'Delete Account & Data',
+    deleteDesc: 'All your records will be permanently deleted.',
+    confirmDeleteBtn: 'Delete Permanently',
+    deletedTitle: 'Account Deleted',
+    deletedDesc: 'Your account has been permanently deleted.',
+    genericErrorDesc: 'An error occurred',
+    goals: {
+      fat_loss: 'Fat Loss',
+      weight_loss: 'Weight Loss',
+      muscle_gain: 'Muscle Gain',
+      weight_gain: 'Weight Gain',
+      maintain: 'Maintain Form',
+      maintenance: 'Maintain Form',
+      recomp: 'Body Recomp',
+    },
+  },
+};
+
+try {
+  i18n.addResourceBundle('tr', 'translation', PROFILE_TR, true, true);
+  i18n.addResourceBundle('en', 'translation', PROFILE_EN, true, true);
+} catch (_) {}
 
 const calculateDynamicAge = (birthDateString?: string, fallbackAge?: number): number => {
   if (!birthDateString) return fallbackAge || 20;
@@ -34,10 +231,13 @@ const calculateDynamicAge = (birthDateString?: string, fallbackAge?: number): nu
   if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
     age--;
   }
-  return age > 0 ? age : (fallbackAge || 20);
+  return age > 0 ? age : fallbackAge || 20;
 };
 
 export const ProfileScreen = () => {
+  const { t, i18n: i18nInstance } = useTranslation();
+  const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
+
   const user = useUserStore((state: any) => state.user);
   const setUser = useUserStore((state: any) => state.setUser);
   const setPremium = useUserStore((state: any) => state.setPremium);
@@ -48,26 +248,29 @@ export const ProfileScreen = () => {
 
   const [dbUser, setDbUser] = useState<any>(user || null);
 
-  // Kupon Modalı State'leri
   const [couponModalVisible, setCouponModalVisible] = useState(false);
   const [couponInput, setCouponInput] = useState('');
   const [applyingCoupon, setApplyingCoupon] = useState(false);
 
-  // Admin Kupon İstatistikleri State'leri
   const [adminCoupons, setAdminCoupons] = useState<any[]>([]);
   const [loadingAdminStats, setLoadingAdminStats] = useState(false);
 
-  // Güncel aktif kullanıcı nesnesi
   const activeUser = dbUser || user || {};
 
-  // Admin yetkisi kesin kontrolü: Sadece ve sadece veritabanında is_admin === 1 veya '1' ise true
   const isActualAdmin =
     Number(activeUser?.is_admin) === 1 ||
     Number(user?.is_admin) === 1 ||
     activeUser?.is_admin === true ||
     user?.is_admin === true;
 
-  // Profil verisini çek
+  const handleLanguageChange = async (lang: AppLanguage) => {
+    if (lang === currentLang) return;
+    try {
+      Haptics.selectionAsync();
+    } catch (_) {}
+    await changeAppLanguage(lang);
+  };
+
   const fetchLiveProfile = useCallback(async () => {
     if (!currentUserId) return;
 
@@ -83,7 +286,6 @@ export const ProfileScreen = () => {
     }
   }, [currentUserId, setUser]);
 
-  // Admin İstatistiklerini Çek (Sadece is_admin 1 ise çağrılır)
   const fetchAdminStats = useCallback(async () => {
     if (!currentUserId || !isActualAdmin) {
       setAdminCoupons([]);
@@ -121,6 +323,11 @@ export const ProfileScreen = () => {
 
   const rawHeight = activeUser?.height_cm ?? activeUser?.height ?? user?.height_cm ?? user?.height;
   const currentHeight = rawHeight !== undefined && rawHeight !== null ? parseFloat(rawHeight) : 180.0;
+
+  const goalKey = String(activeUser?.goal || 'weight_gain');
+  const translatedGoal = t(`profile.goals.${goalKey}`, {
+    defaultValue: t('profile.goals.weight_gain'),
+  });
 
   // Vücut Ölçüleri Modalı
   const [modalVisible, setModalVisible] = useState(false);
@@ -182,18 +389,17 @@ export const ProfileScreen = () => {
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (_) {}
-      Alert.alert('Harika! 🎉', 'Vücut ölçülerin güncellendi.');
+      Alert.alert(t('profile.savedAlertTitle'), t('profile.savedAlertDesc'));
     } catch (e: any) {
-      Alert.alert('Hata', 'Ölçüler kaydedilemedi.');
+      Alert.alert(t('profile.errorTitle'), t('profile.saveErrorDesc'));
     } finally {
       setSaving(false);
     }
   };
 
-  // Kupon Uygula
   const handleRedeemCoupon = async () => {
     if (!couponInput.trim()) {
-      Alert.alert('Uyarı', 'Lütfen geçerli bir kupon kodu giriniz.');
+      Alert.alert(t('profile.warnTitle'), t('profile.couponEmptyWarn'));
       return;
     }
 
@@ -202,6 +408,7 @@ export const ProfileScreen = () => {
       const res = await api.post('/api/coupon/redeem', {
         code: couponInput.trim(),
         userId: activeUser?.id || currentUserId,
+        language: currentLang,
       });
 
       if (res.data?.success) {
@@ -218,22 +425,27 @@ export const ProfileScreen = () => {
 
         setCouponModalVisible(false);
         setCouponInput('');
-        Alert.alert('Tebrikler! 🎉', res.data.message || 'DietCo PRO üyeliğiniz aktif edildi!');
+        Alert.alert(
+          t('profile.congratsTitle'),
+          res.data.message || t('profile.couponSuccessDefault')
+        );
         if (isActualAdmin) {
           fetchAdminStats();
         }
       }
     } catch (err: any) {
-      Alert.alert('Geçersiz Kupon', err?.response?.data?.error || 'Kupon uygulanamadı.');
+      Alert.alert(
+        t('profile.invalidCouponTitle'),
+        err?.response?.data?.error || t('profile.invalidCouponDesc')
+      );
     } finally {
       setApplyingCoupon(false);
     }
   };
 
-  // Destek Gönder
   const handleSendFeedback = async () => {
     if (!feedbackSubject.trim() || !feedbackMessage.trim()) {
-      Alert.alert('Eksik Bilgi', 'Lütfen konu ve açıklama giriniz.');
+      Alert.alert(t('profile.missingInfoTitle'), t('profile.feedbackMissingDesc'));
       return;
     }
 
@@ -241,53 +453,50 @@ export const ProfileScreen = () => {
     try {
       await api.post('/api/auth/send-feedback', {
         userId: activeUser?.id || currentUserId,
-        name: activeUser?.name || 'Kullanıcı',
+        name: activeUser?.name || t('profile.defaultName'),
         email: activeUser?.email || '',
         subject: feedbackSubject.trim(),
         message: feedbackMessage.trim(),
+        language: currentLang,
       });
 
       setFeedbackModalVisible(false);
       setFeedbackSubject('');
       setFeedbackMessage('');
-      Alert.alert('Geri Bildirim Alındı! 🚀', 'Mesajınız ekibimize iletildi.');
+      Alert.alert(t('profile.feedbackSentTitle'), t('profile.feedbackSentDesc'));
     } catch (err: any) {
-      Alert.alert('Hata', 'Mesaj iletilemedi.');
+      Alert.alert(t('profile.errorTitle'), t('profile.feedbackErrorDesc'));
     } finally {
       setSendingFeedback(false);
     }
   };
 
   const handleLogout = () => {
-    Alert.alert('Çıkış Yap', 'Hesabınızdan çıkış yapmak istediğinize emin misiniz?', [
-      { text: 'Vazgeç', style: 'cancel' },
-      { text: 'Çıkış Yap', style: 'destructive', onPress: () => clearUser() },
+    Alert.alert(t('profile.logoutTitle'), t('profile.logoutDesc'), [
+      { text: t('profile.cancelBtn'), style: 'cancel' },
+      { text: t('profile.logoutBtn'), style: 'destructive', onPress: () => clearUser() },
     ]);
   };
 
   const handleDeleteAccount = () => {
-    Alert.alert(
-      'Hesabını ve Verilerini Sil',
-      'Tüm kayıtların kalıcı olarak silinecektir.',
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        {
-          text: 'Kalıcı Olarak Sil',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteAccount();
-              Alert.alert('Hesap Silindi', 'Hesabınız başarıyla silindi.');
-            } catch (e: any) {
-              Alert.alert('Hata', e?.message || 'Hata oluştu');
-            }
-          },
+    Alert.alert(t('profile.deleteTitle'), t('profile.deleteDesc'), [
+      { text: t('profile.cancelBtn'), style: 'cancel' },
+      {
+        text: t('profile.confirmDeleteBtn'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteAccount();
+            Alert.alert(t('profile.deletedTitle'), t('profile.deletedDesc'));
+          } catch (e: any) {
+            Alert.alert(t('profile.errorTitle'), e?.message || t('profile.genericErrorDesc'));
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
-  const userInitial = activeUser?.name ? activeUser.name.trim().charAt(0).toUpperCase() : 'T';
+  const userInitial = activeUser?.name ? activeUser.name.trim().charAt(0).toUpperCase() : 'U';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -298,12 +507,38 @@ export const ProfileScreen = () => {
       >
         <View style={styles.header}>
           <View>
-            <Text style={styles.subHeader}>KİŞİSEL PROFİL</Text>
-            <Text style={styles.title}>Hesap & Durum</Text>
+            <Text style={styles.subHeader}>{t('profile.eyebrow')}</Text>
+            <Text style={styles.title}>{t('profile.screenTitle')}</Text>
           </View>
-          <View style={styles.memberBadge}>
-            <Ionicons name="shield-checkmark" size={14} color="#059669" />
-            <Text style={styles.memberBadgeText}>{activeUser?.is_premium ? 'PRO ÜYE' : 'AKTİF HESAP'}</Text>
+          <View style={styles.headerRight}>
+            <View style={styles.langPill}>
+              {(
+                [
+                  { code: 'tr', label: 'TR' },
+                  { code: 'en', label: 'EN' },
+                ] as const
+              ).map((item) => {
+                const active = currentLang === item.code;
+                return (
+                  <TouchableOpacity
+                    key={item.code}
+                    onPress={() => handleLanguageChange(item.code)}
+                    style={[styles.langBtn, active && styles.langBtnActive]}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <View style={styles.memberBadge}>
+              <Ionicons name="shield-checkmark" size={14} color="#059669" />
+              <Text style={styles.memberBadgeText}>
+                {activeUser?.is_premium ? t('profile.proMember') : t('profile.activeAccount')}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -317,18 +552,18 @@ export const ProfileScreen = () => {
           </View>
 
           <View style={styles.profileDetails}>
-            <Text style={styles.userName}>{activeUser?.name || 'Test Test'}</Text>
-            <Text style={styles.userEmail}>{activeUser?.email || 'test@gmail.com'}</Text>
+            <Text style={styles.userName}>{activeUser?.name || t('profile.defaultName')}</Text>
+            <Text style={styles.userEmail}>{activeUser?.email || 'user@dietco.app'}</Text>
 
             <View style={styles.heroPillRow}>
               <View style={styles.goalPill}>
                 <Ionicons name="flame" size={12} color="#059669" />
-                <Text style={styles.goalPillText}>Kilo Alma</Text>
+                <Text style={styles.goalPillText}>{translatedGoal}</Text>
               </View>
               {isActualAdmin && (
                 <View style={styles.adminPill}>
                   <Ionicons name="shield" size={12} color="#FFFFFF" />
-                  <Text style={styles.adminPillText}>YÖNETİCİ</Text>
+                  <Text style={styles.adminPillText}>{t('profile.adminTag')}</Text>
                 </View>
               )}
             </View>
@@ -338,23 +573,25 @@ export const ProfileScreen = () => {
         {/* Canlı İstatistik Kutuları */}
         <View style={styles.statsContainer}>
           <View style={styles.statBox}>
-            <Text style={styles.statLabel}>BOY</Text>
+            <Text style={styles.statLabel}>{t('profile.heightLabel')}</Text>
             <Text style={styles.statNumber}>
               {currentHeight.toFixed(0)} <Text style={styles.statSub}>cm</Text>
             </Text>
           </View>
 
           <View style={[styles.statBox, styles.statBoxPrimary]}>
-            <Text style={[styles.statLabel, { color: '#059669' }]}>GÜNCEL KİLO</Text>
+            <Text style={[styles.statLabel, { color: '#059669' }]}>
+              {t('profile.currentWeightLabel')}
+            </Text>
             <Text style={[styles.statNumber, { color: '#064E3B' }]}>
               {currentWeight.toFixed(1)} <Text style={[styles.statSub, { color: '#059669' }]}>kg</Text>
             </Text>
           </View>
 
           <View style={styles.statBox}>
-            <Text style={styles.statLabel}>DİNAMİK YAŞ</Text>
+            <Text style={styles.statLabel}>{t('profile.dynamicAgeLabel')}</Text>
             <Text style={styles.statNumber}>
-              {currentAge} <Text style={styles.statSub}>yaş</Text>
+              {currentAge} <Text style={styles.statSub}>{t('profile.ageUnit')}</Text>
             </Text>
           </View>
         </View>
@@ -366,66 +603,78 @@ export const ProfileScreen = () => {
               <View style={styles.sparkleCircle}>
                 <Ionicons name="sparkles" size={16} color="#059669" />
               </View>
-              <Text style={styles.aiSyncTitle}>DietCo Canlı Kilo Takibi</Text>
+              <Text style={styles.aiSyncTitle}>{t('profile.aiSyncTitle')}</Text>
             </View>
             <View style={styles.liveIndicator}>
               <View style={styles.liveDot} />
-              <Text style={styles.liveText}>Aktif</Text>
+              <Text style={styles.liveText}>{t('profile.liveActive')}</Text>
             </View>
           </View>
 
           <Text style={styles.aiSyncBody}>
-            Kilonu güncellemek için forma gerek yok. AI Koç sekmesine{' '}
-            <Text style={styles.boldCallout}>"2 kilo verdim"</Text> veya{' '}
-            <Text style={styles.boldCallout}>"55 kiloya düştüm"</Text> yazman yeterlidir.
+            {t('profile.aiSyncBodyBefore')}
+            <Text style={styles.boldCallout}>{t('profile.aiSyncQuote1')}</Text>
+            {t('profile.aiSyncOr')}
+            <Text style={styles.boldCallout}>{t('profile.aiSyncQuote2')}</Text>
+            {t('profile.aiSyncBodyAfter')}
           </Text>
 
           <View style={styles.aiSyncFooter}>
             <Ionicons name="git-compare-outline" size={15} color="#047857" />
-            <Text style={styles.aiSyncFooterText}>
-              Yeni kilonuz veritabanına otomatik işlenir, hedefleriniz revize edilir.
-            </Text>
+            <Text style={styles.aiSyncFooterText}>{t('profile.aiSyncFooter')}</Text>
           </View>
         </View>
 
         {/* VÜCUT ÖLÇÜLERİ VE AKTİVİTE */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeader}>VÜCUT ÖLÇÜLERİ VE AKTİVİTE</Text>
+          <Text style={styles.sectionHeader}>{t('profile.measurementsSection')}</Text>
           <TouchableOpacity onPress={handleOpenEditModal} style={styles.editButton} activeOpacity={0.7}>
             <Ionicons name="pencil" size={12} color="#059669" />
-            <Text style={styles.editButtonText}>Düzenle</Text>
+            <Text style={styles.editButtonText}>{t('profile.editBtn')}</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.cardGroup}>
           <View style={styles.gridRow}>
             <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>Bel</Text>
-              <Text style={styles.gridCellValue}>{activeUser?.waist_cm ? `${activeUser.waist_cm} cm` : '—'}</Text>
+              <Text style={styles.gridCellLabel}>{t('profile.waistLabel')}</Text>
+              <Text style={styles.gridCellValue}>
+                {activeUser?.waist_cm ? `${activeUser.waist_cm} cm` : '—'}
+              </Text>
             </View>
             <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>Kol</Text>
-              <Text style={styles.gridCellValue}>{activeUser?.arm_cm ? `${activeUser.arm_cm} cm` : '—'}</Text>
+              <Text style={styles.gridCellLabel}>{t('profile.armLabel')}</Text>
+              <Text style={styles.gridCellValue}>
+                {activeUser?.arm_cm ? `${activeUser.arm_cm} cm` : '—'}
+              </Text>
             </View>
             <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>Omuz</Text>
-              <Text style={styles.gridCellValue}>{activeUser?.shoulder_cm ? `${activeUser.shoulder_cm} cm` : '—'}</Text>
+              <Text style={styles.gridCellLabel}>{t('profile.shoulderLabel')}</Text>
+              <Text style={styles.gridCellValue}>
+                {activeUser?.shoulder_cm ? `${activeUser.shoulder_cm} cm` : '—'}
+              </Text>
             </View>
           </View>
           <View style={styles.horizontalLine} />
           <View style={styles.gridRow}>
             <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>Sağ Bacak</Text>
-              <Text style={styles.gridCellValue}>{activeUser?.right_leg_cm ? `${activeUser.right_leg_cm} cm` : '—'}</Text>
-            </View>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>Sol Bacak</Text>
-              <Text style={styles.gridCellValue}>{activeUser?.left_leg_cm ? `${activeUser.left_leg_cm} cm` : '—'}</Text>
-            </View>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>Haftalık Spor</Text>
+              <Text style={styles.gridCellLabel}>{t('profile.rightLegLabel')}</Text>
               <Text style={styles.gridCellValue}>
-                {activeUser?.workout_days_per_week ? `${activeUser.workout_days_per_week} gün` : '4 gün'}
+                {activeUser?.right_leg_cm ? `${activeUser.right_leg_cm} cm` : '—'}
+              </Text>
+            </View>
+            <View style={styles.gridCell}>
+              <Text style={styles.gridCellLabel}>{t('profile.leftLegLabel')}</Text>
+              <Text style={styles.gridCellValue}>
+                {activeUser?.left_leg_cm ? `${activeUser.left_leg_cm} cm` : '—'}
+              </Text>
+            </View>
+            <View style={styles.gridCell}>
+              <Text style={styles.gridCellLabel}>{t('profile.weeklyWorkoutLabel')}</Text>
+              <Text style={styles.gridCellValue}>
+                {t('profile.daysUnit', {
+                  count: activeUser?.workout_days_per_week ?? 4,
+                })}
               </Text>
             </View>
           </View>
@@ -441,8 +690,8 @@ export const ProfileScreen = () => {
             <Ionicons name="gift-outline" size={18} color="#059669" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>Promosyon / Kupon Kodu</Text>
-            <Text style={styles.couponButtonSub}>Kupon kodunu girerek PRO üyeliği anında aktif et</Text>
+            <Text style={styles.couponButtonTitle}>{t('profile.couponTitle')}</Text>
+            <Text style={styles.couponButtonSub}>{t('profile.couponSub')}</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
         </TouchableOpacity>
@@ -457,31 +706,31 @@ export const ProfileScreen = () => {
             <Ionicons name="mail-outline" size={18} color="#059669" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.feedbackButtonTitle}>Geri Bildirim & Destek</Text>
-            <Text style={styles.feedbackButtonSub}>Aklınıza takılan soruları bize doğrudan iletin</Text>
+            <Text style={styles.feedbackButtonTitle}>{t('profile.feedbackTitle')}</Text>
+            <Text style={styles.feedbackButtonSub}>{t('profile.feedbackSub')}</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
         </TouchableOpacity>
 
-        {/* 🛡️ YÖNETİCİ PANELİ (KUPON VE SATIN ALIM ANALİZİ) - Sadece gerçek admin görebilir */}
+        {/* 🛡️ YÖNETİCİ PANELİ */}
         {isActualAdmin && (
           <View style={styles.adminCard}>
             <View style={styles.adminCardHeader}>
               <View style={styles.adminTag}>
                 <Ionicons name="shield-checkmark" size={13} color="#FFFFFF" />
-                <Text style={styles.adminTagText}>YÖNETİCİ PANELİ</Text>
+                <Text style={styles.adminTagText}>{t('profile.adminPanelTag')}</Text>
               </View>
               <TouchableOpacity onPress={fetchAdminStats} hitSlop={10} activeOpacity={0.7}>
                 <Ionicons name="refresh" size={18} color="#059669" />
               </TouchableOpacity>
             </View>
-            <Text style={styles.adminCardTitle}>Kupon & Satın Alım İstatistikleri</Text>
-            <Text style={styles.adminCardSub}>Oluşturduğun kuponlarla kaç kişinin PRO üyeliğe geçtiğini gör.</Text>
+            <Text style={styles.adminCardTitle}>{t('profile.adminStatsTitle')}</Text>
+            <Text style={styles.adminCardSub}>{t('profile.adminStatsSub')}</Text>
 
             {loadingAdminStats ? (
               <ActivityIndicator size="small" color="#059669" style={{ marginVertical: 14 }} />
             ) : adminCoupons.length === 0 ? (
-              <Text style={styles.adminEmptyText}>Tanımlı kupon bulunmuyor.</Text>
+              <Text style={styles.adminEmptyText}>{t('profile.adminEmpty')}</Text>
             ) : (
               <View style={{ marginTop: 8 }}>
                 {adminCoupons.map((c: any) => (
@@ -489,16 +738,24 @@ export const ProfileScreen = () => {
                     <View style={{ flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Text style={styles.adminCodeText}>{c.code}</Text>
-                        <View style={[styles.statusDot, { backgroundColor: c.is_active ? '#10B981' : '#EF4444' }]} />
+                        <View
+                          style={[
+                            styles.statusDot,
+                            { backgroundColor: c.is_active ? '#10B981' : '#EF4444' },
+                          ]}
+                        />
                       </View>
                       <Text style={styles.adminDetailSub}>
-                        {c.days_granted > 0 ? `${c.days_granted} Günlük PRO` : 'Sınırsız'} • Maks: {c.max_uses} Kişi
+                        {c.days_granted > 0
+                          ? t('profile.adminDaysPro', { days: c.days_granted })
+                          : t('profile.adminUnlimited')}{' '}
+                        • {t('profile.adminMaxUses', { max: c.max_uses })}
                       </Text>
                     </View>
 
                     <View style={styles.adminCountBadge}>
                       <Text style={styles.adminCountNumber}>{c.used_count || 0}</Text>
-                      <Text style={styles.adminCountLabel}>Satın Alım / Kişi</Text>
+                      <Text style={styles.adminCountLabel}>{t('profile.adminPurchaseLabel')}</Text>
                     </View>
                   </View>
                 ))}
@@ -510,24 +767,32 @@ export const ProfileScreen = () => {
         {/* Oturumu Kapat */}
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} activeOpacity={0.8}>
           <Ionicons name="log-out-outline" size={18} color="#DC2626" />
-          <Text style={styles.logoutButtonText}>Oturumu Kapat</Text>
+          <Text style={styles.logoutButtonText}>{t('profile.logoutBtn')}</Text>
         </TouchableOpacity>
 
         {/* Hesap Sil */}
         <TouchableOpacity style={styles.deleteButton} onPress={handleDeleteAccount} activeOpacity={0.7}>
           <Ionicons name="trash-outline" size={15} color="#94A3B8" />
-          <Text style={styles.deleteButtonText}>Hesabımı ve Tüm Verilerimi Kalıcı Olarak Sil</Text>
+          <Text style={styles.deleteButtonText}>{t('profile.deleteAccountBtn')}</Text>
         </TouchableOpacity>
 
-        <Text style={styles.versionFooter}>DietCo AI Engine • Sürüm 1.0.4</Text>
+        <Text style={styles.versionFooter}>{t('profile.versionFooter')}</Text>
       </ScrollView>
 
       {/* Vücut Ölçüleri Modalı */}
-      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+      <Modal
+        visible={modalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Vücut Ölçülerini Güncelle</Text>
+              <Text style={styles.modalTitle}>{t('profile.editModalTitle')}</Text>
               <Pressable onPress={() => setModalVisible(false)} hitSlop={10}>
                 <Ionicons name="close" size={22} color="#64748B" />
               </Pressable>
@@ -536,41 +801,73 @@ export const ProfileScreen = () => {
             <ScrollView style={{ maxHeight: 300 }}>
               <View style={styles.inputRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Bel (cm)</Text>
-                  <TextInput style={styles.modalInput} keyboardType="numeric" value={waist} onChangeText={setWaist} />
+                  <Text style={styles.inputLabel}>{t('profile.waistInput')}</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    keyboardType="numeric"
+                    value={waist}
+                    onChangeText={setWaist}
+                  />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Kol (cm)</Text>
-                  <TextInput style={styles.modalInput} keyboardType="numeric" value={arm} onChangeText={setArm} />
+                  <Text style={styles.inputLabel}>{t('profile.armInput')}</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    keyboardType="numeric"
+                    value={arm}
+                    onChangeText={setArm}
+                  />
                 </View>
               </View>
               <View style={styles.inputRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Omuz (cm)</Text>
-                  <TextInput style={styles.modalInput} keyboardType="numeric" value={shoulder} onChangeText={setShoulder} />
+                  <Text style={styles.inputLabel}>{t('profile.shoulderInput')}</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    keyboardType="numeric"
+                    value={shoulder}
+                    onChangeText={setShoulder}
+                  />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Haftalık Spor</Text>
-                  <TextInput style={styles.modalInput} keyboardType="numeric" value={workoutDays} onChangeText={setWorkoutDays} />
+                  <Text style={styles.inputLabel}>{t('profile.weeklyWorkoutInput')}</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    keyboardType="numeric"
+                    value={workoutDays}
+                    onChangeText={setWorkoutDays}
+                  />
                 </View>
               </View>
             </ScrollView>
 
             <TouchableOpacity onPress={handleSaveMeasurements} disabled={saving} style={styles.saveBtn}>
-              {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Kaydet</Text>}
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveBtnText}>{t('profile.saveBtn')}</Text>
+              )}
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
       {/* Kupon Modalı */}
-      <Modal visible={couponModalVisible} animationType="slide" transparent onRequestClose={() => setCouponModalVisible(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+      <Modal
+        visible={couponModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setCouponModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Promosyon Kodu Kullan</Text>
-                <Text style={styles.feedbackModalSub}>Kupon kodunuzu girerek PRO üyeliği aktif edin.</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>{t('profile.couponModalTitle')}</Text>
+                <Text style={styles.feedbackModalSub}>{t('profile.couponModalSub')}</Text>
               </View>
               <Pressable onPress={() => setCouponModalVisible(false)} hitSlop={10}>
                 <Ionicons name="close" size={22} color="#64748B" />
@@ -580,44 +877,75 @@ export const ProfileScreen = () => {
             <View style={{ marginTop: 14 }}>
               <TextInput
                 style={[styles.modalInput, styles.couponTextInput]}
-                placeholder="Örn: DIETCOPRO"
+                placeholder={t('profile.couponPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 autoCapitalize="characters"
                 value={couponInput}
-                onChangeText={(t) => setCouponInput(t.toUpperCase())}
+                onChangeText={(txt) => setCouponInput(txt.toUpperCase())}
                 editable={!applyingCoupon}
               />
             </View>
 
-            <TouchableOpacity onPress={handleRedeemCoupon} disabled={applyingCoupon} style={[styles.saveBtn, { marginTop: 16 }]}>
-              {applyingCoupon ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Uygula ve PRO'ya Geç</Text>}
+            <TouchableOpacity
+              onPress={handleRedeemCoupon}
+              disabled={applyingCoupon}
+              style={[styles.saveBtn, { marginTop: 16 }]}
+            >
+              {applyingCoupon ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveBtnText}>{t('profile.applyCouponBtn')}</Text>
+              )}
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
       {/* Geri Bildirim Modalı */}
-      <Modal visible={feedbackModalVisible} animationType="slide" transparent onRequestClose={() => setFeedbackModalVisible(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+      <Modal
+        visible={feedbackModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setFeedbackModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Destek & İletişim</Text>
+              <Text style={styles.modalTitle}>{t('profile.feedbackModalTitle')}</Text>
               <Pressable onPress={() => setFeedbackModalVisible(false)} hitSlop={10}>
                 <Ionicons name="close" size={22} color="#64748B" />
               </Pressable>
             </View>
             <View style={{ marginTop: 10 }}>
-              <TextInput style={styles.modalInput} placeholder="Konu" value={feedbackSubject} onChangeText={setFeedbackSubject} />
+              <TextInput
+                style={styles.modalInput}
+                placeholder={t('profile.subjectPlaceholder')}
+                placeholderTextColor="#94A3B8"
+                value={feedbackSubject}
+                onChangeText={setFeedbackSubject}
+              />
               <TextInput
                 style={[styles.modalInput, { height: 90, marginTop: 10 }]}
                 multiline
-                placeholder="Mesajınız..."
+                placeholder={t('profile.messagePlaceholder')}
+                placeholderTextColor="#94A3B8"
                 value={feedbackMessage}
                 onChangeText={setFeedbackMessage}
               />
             </View>
-            <TouchableOpacity onPress={handleSendFeedback} disabled={sendingFeedback} style={[styles.saveBtn, { marginTop: 16 }]}>
-              {sendingFeedback ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Gönder</Text>}
+            <TouchableOpacity
+              onPress={handleSendFeedback}
+              disabled={sendingFeedback}
+              style={[styles.saveBtn, { marginTop: 16 }]}
+            >
+              {sendingFeedback ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveBtnText}>{t('profile.sendBtn')}</Text>
+              )}
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -633,6 +961,19 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 },
   subHeader: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 1.2 },
   title: { fontSize: 26, fontWeight: '900', color: '#064E3B', marginTop: 2 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  langPill: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#E6EFE9',
+  },
+  langBtn: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8 },
+  langBtnActive: { backgroundColor: '#ECFDF5' },
+  langBtnText: { fontSize: 10.5, fontWeight: '700', color: '#64748B' },
+  langBtnTextActive: { color: '#059669', fontWeight: '900' },
   memberBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0' },
   memberBadgeText: { fontSize: 11, fontWeight: '800', color: '#047857', letterSpacing: 0.5 },
   profileHeroCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 22, padding: 18, borderWidth: 1, borderColor: '#E6EFE9', shadowColor: '#064E3B', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.04, shadowRadius: 14, elevation: 2, marginBottom: 16 },

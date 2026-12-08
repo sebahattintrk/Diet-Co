@@ -9,11 +9,18 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const RECENT_NAMES_TO_EXCLUDE = 16;
 
-// Aynı kullanıcı için eşzamanlı mükerrer plan üretimini engelleyen kilit
 const inFlightPlans = new Map();
 
+function resolveLang(req) {
+  const raw =
+    req.body?.language ||
+    req.query?.lang ||
+    req.headers['accept-language'] ||
+    'tr';
+  return String(raw).toLowerCase().startsWith('en') ? 'en' : 'tr';
+}
+
 function getIstanbulTodayStr() {
-  // Türkiye saatiyle garantili YYYY-MM-DD (UTC+3)
   const now = new Date(Date.now() + 3 * 60 * 60 * 1000);
   return now.toISOString().split('T')[0];
 }
@@ -22,6 +29,7 @@ function getIstanbulTodayStr() {
 router.get('/:userId', async (req, res) => {
   const { userId } = req.params;
   const targetUserId = Number(userId) || 1;
+  const lang = resolveLang(req);
 
   try {
     const userR = await db.query(
@@ -29,20 +37,23 @@ router.get('/:userId', async (req, res) => {
       [targetUserId]
     );
     if (userR.rows.length === 0) {
-      return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
+      return res.status(404).json({
+        error: lang === 'en' ? 'User not found' : 'Kullanıcı bulunamadı',
+      });
     }
     const user = userR.rows[0];
 
-    // 14 Günlük Süre Hesabı
     const userCreatedAt = new Date(user.created_at || Date.now());
     const diffDays = Math.floor((Date.now() - userCreatedAt.getTime()) / (1000 * 60 * 60 * 24));
     const trialDaysLeft = Math.max(0, 14 - diffDays);
     const isPro = Boolean(user.is_premium);
 
-    // 🛑 KİLİT KONTROLÜ: PRO değilse ve 14 gün dolduysa HİÇBİR ŞEY dönme, doğrudan 403 ver!
     if (!isPro && diffDays > 14) {
       return res.status(403).json({
-        error: '14 günlük ücretsiz beslenme planı süreniz doldu. Yeni öğünler için lütfen PRO üyeliğe geçin.',
+        error:
+          lang === 'en'
+            ? 'Your 14-day free meal plan trial has ended. Please upgrade to PRO for new meals.'
+            : '14 günlük ücretsiz beslenme planı süreniz doldu. Yeni öğünler için lütfen PRO üyeliğe geçin.',
         code: 'TRIAL_EXPIRED',
         isPro: false,
         trialDaysLeft: 0,
@@ -59,12 +70,14 @@ router.get('/:userId', async (req, res) => {
 
     let planData;
     if (planRes.rows.length === 0) {
-      const lockKey = `${targetUserId}_${todayStr}`;
+      const lockKey = `${targetUserId}_${todayStr}_${lang}`;
       if (inFlightPlans.has(lockKey)) {
         planData = await inFlightPlans.get(lockKey);
       } else {
-        console.log(`\n📅 [YENİ PLAN]: ${user.name || targetUserId} için ${todayStr} tarihi AI beslenme planı üretiliyor...\n`);
-        const promise = generatePlan(user, todayStr).finally(() => {
+        console.log(
+          `\n📅 [YENİ PLAN]: ${user.name || targetUserId} için ${todayStr} (${lang}) AI beslenme planı üretiliyor...\n`
+        );
+        const promise = generatePlan(user, todayStr, lang).finally(() => {
           inFlightPlans.delete(lockKey);
         });
         inFlightPlans.set(lockKey, promise);
@@ -81,7 +94,9 @@ router.get('/:userId', async (req, res) => {
     });
   } catch (error) {
     console.error('MealPlan Hatası:', error);
-    return res.status(500).json({ error: 'Plan yüklenemedi' });
+    return res.status(500).json({
+      error: lang === 'en' ? 'Could not load plan' : 'Plan yüklenemedi',
+    });
   }
 });
 
@@ -90,26 +105,40 @@ router.post('/:userId/custom-slot', async (req, res, next) => {
   try {
     const userId = Number(req.params.userId);
     const { slot, ingredients } = req.body;
+    const lang = resolveLang(req);
+
     if (!userId || !SLOTS.includes(slot) || !ingredients?.trim()) {
-      return res.status(400).json({ error: 'Geçersiz parametreler veya boş malzeme listesi.' });
+      return res.status(400).json({
+        error:
+          lang === 'en'
+            ? 'Invalid parameters or empty ingredient list.'
+            : 'Geçersiz parametreler veya boş malzeme listesi.',
+      });
     }
 
     const userR = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
-    if (userR.rows.length === 0) return res.status(404).json({ error: 'Kullanıcı bulunamadı.' });
+    if (userR.rows.length === 0) {
+      return res.status(404).json({
+        error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.',
+      });
+    }
     const user = userR.rows[0];
 
     const userCreatedAt = new Date(user.created_at || Date.now());
     const diffDays = Math.floor((Date.now() - userCreatedAt.getTime()) / (1000 * 60 * 60 * 24));
     if (!user.is_premium && diffDays > 14) {
       return res.status(403).json({
-        error: 'Öğün uyarlama özelliği için 14 günlük deneme süreniz doldu. Lütfen PRO üyeliğe geçin.',
+        error:
+          lang === 'en'
+            ? 'Your 14-day free trial for meal customization has ended. Please upgrade to PRO.'
+            : 'Öğün uyarlama özelliği için 14 günlük deneme süreniz doldu. Lütfen PRO üyeliğe geçin.',
         code: 'TRIAL_EXPIRED',
       });
     }
 
     const todayStr = getIstanbulTodayStr();
     let planRow = await getTodayPlan(userId, todayStr);
-    if (!planRow) planRow = await generatePlan(user, todayStr);
+    if (!planRow) planRow = await generatePlan(user, todayStr, lang);
 
     const slotShare = { breakfast: 0.25, lunch: 0.32, dinner: 0.33, snack: 0.10 };
     const targetKcal = Math.round((user.calorie_target || 2500) * (slotShare[slot] || 0.25));
@@ -117,8 +146,41 @@ router.post('/:userId/custom-slot', async (req, res, next) => {
 
     const medicalBlock = generateMedicalConstraints(user.health_conditions);
 
-    const prompt = `
+    const prompt =
+      lang === 'en'
+        ? `
+You are DietCo, a personal nutrition coach.
+LANGUAGE RULE: All output fields (name, description, ingredients, rationale) MUST be written in fluent ENGLISH.
+Client: ${user.name} | Goal: ${user.goal}
+Meal Slot: ${slot}
+Target Macros: Approximately ${targetKcal} kcal, ${targetPro}g Protein.
+
+${medicalBlock}
+
+Ingredients available in the client's kitchen:
+"${ingredients}"
+
+TASK:
+Create 1 balanced meal matching their goal and macros using the available ingredients.
+CRITICAL RULE: If any ingredient conflicts with their health condition/allergy, DO NOT use that ingredient! Replace it with a safe alternative and politely explain this protective swap in the 'rationale' field in English.
+
+Return ONLY valid JSON in the following format:
+{
+  "name": "Meal Name",
+  "description": "Short and practical preparation instructions",
+  "calories": ${targetKcal},
+  "protein_g": ${targetPro},
+  "carbs_g": 35,
+  "fats_g": 14,
+  "serving_size_g": 300,
+  "prep_time_min": 15,
+  "ingredients": ["ingredient 1", "ingredient 2"],
+  "rationale": "Tailored to your health profile and macro targets."
+}
+`
+        : `
 Sen DietCo kişisel beslenme koçusun.
+DİL KURALI: Tüm çıktı alanlarını (name, description, ingredients, rationale) kesinlikle TÜRKÇE üret.
 Danışanın: ${user.name} | Hedef: ${user.goal}
 Öğün: ${slot}
 Hedef Değerler: Yaklaşık ${targetKcal} kcal, ${targetPro}g Protein.
@@ -152,6 +214,7 @@ SADECE aşağıdaki JSON formatında geçerli bir JSON döndür:
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
 
@@ -159,7 +222,8 @@ SADECE aşağıdaki JSON formatında geçerli bir JSON döndür:
     const newMeal = JSON.parse(cleanJson);
     newMeal.slot = slot;
     newMeal.category = slot;
-    newMeal.tags = ['sana-özel', 'evdeki-malzemeler'];
+    newMeal.tags =
+      lang === 'en' ? ['custom-for-you', 'pantry-ingredients'] : ['sana-özel', 'evdeki-malzemeler'];
 
     const snapshot = mealToSnapshot(newMeal, 'ai_customized');
 
@@ -229,7 +293,7 @@ async function getTodayPlan(userId, todayStr = getIstanbulTodayStr()) {
   return r.rows[0] || null;
 }
 
-async function generatePlan(user, todayStr = getIstanbulTodayStr()) {
+async function generatePlan(user, todayStr = getIstanbulTodayStr(), lang = 'tr') {
   const exclude = await recentMealNames(user.id, RECENT_NAMES_TO_EXCLUDE);
 
   let aiMeals;
@@ -238,12 +302,12 @@ async function generatePlan(user, todayStr = getIstanbulTodayStr()) {
       setTimeout(() => reject(new Error('timeout')), 5000)
     );
     aiMeals = await Promise.race([
-      generateMeals({ user, excludeNames: exclude }),
+      generateMeals({ user, excludeNames: exclude, language: lang }),
       timeoutPromise,
     ]);
   } catch (e) {
     const { generateFallbackMeals } = require('../services/mealGenerator');
-    aiMeals = generateFallbackMeals(user);
+    aiMeals = generateFallbackMeals(user, lang);
   }
 
   let bySlot = {};

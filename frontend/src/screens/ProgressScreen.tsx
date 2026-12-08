@@ -21,10 +21,128 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@/api/client';
 import { useUserStore } from '@/store/userStore';
-import { colors } from '@/theme/colors';
+import i18n, { AppLanguage } from '@/i18n';
+
+const PROGRESS_TR = {
+  progress: {
+    eyebrow: 'GELİŞİM & RAPORLAR',
+    screenTitle: 'Günlük İlerleme',
+    loading: 'Veriler yükleniyor…',
+    deleteTitle: 'Öğünü Kaldır',
+    deleteDesc:
+      'Yanlış girdiğinizi düşünüyorsanız kaldırabilirsiniz öğünü.\n\n"{{food}}" öğününü kaldırmak istiyor musunuz?',
+    cancel: 'Vazgeç',
+    remove: 'Kaldır',
+    errorTitle: 'Hata',
+    deleteErrorDesc: 'Öğün silinemedi: {{url}}',
+    reportErrorTitle: 'Rapor Hatası',
+    reportErrorDesc: 'AI raporu oluşturulamadı: {{error}}',
+    unknownError: 'Bilinmeyen hata',
+    calorieExceeded: 'KALORİ HEDEFİ AŞILDI',
+    dailyCalorieBalance: 'GÜNLÜK KALORİ DENGESİ',
+    kcalConsumedSuffix: '/ {{target}} kcal tüketildi',
+    kcalOverLabel: 'Aşılan kcal',
+    kcalLeftLabel: 'Kalan kcal',
+    loggedMealsLabel: 'Kayıtlı öğün',
+    calorieExceededBanner: 'Günlük kalori hedefi {{amount}} kcal aşıldı!',
+    goalReached: 'Hedefe tam ulaşıldı!',
+    goalRemaining: 'Hedefe ulaşmak için {{amount}} kcal kaldı',
+    protein: 'PROTEİN',
+    carbs: 'KARB',
+    healthyFat: 'SAĞLIKLI YAĞ',
+    todaysMealsTitle: 'BUGÜN YENENLER (AI GÜNLÜK)',
+    mealsCount: '{{count}} Öğün',
+    mealMeta: 'Saat {{time}} · {{protein}}g Protein · {{carbs}}g Karb',
+    emptyMealTitle: 'Bugün henüz bir öğün kaydetmedin.',
+    emptyMealSub:
+      'AI Koç\'a "150 gr tavuk pilav yedim" yaz, öğünün otomatik olarak buraya eklensin.',
+    aiReportTitle: 'AI KOÇ ANALİZ RAPORU',
+    reportIntro:
+      'Beslenme disiplinini net veriler ve kişiselleştirilmiş koçluk geri bildirimiyle incele.',
+    dailyReport: 'Günlük Rapor',
+    weeklyReport: 'Haftalık Rapor',
+    monthlyReport: 'Aylık Rapor',
+    reportLoading: 'AI Koç verilerini analiz edip tabloyu hazırlıyor…',
+    colMetric: 'METRİK',
+    colTarget: 'HEDEF',
+    colConsumed: 'ALINAN',
+    colStatus: 'DURUM',
+    rowCalories: '🔥 Kalori',
+    rowProtein: '🥩 Protein',
+    rowCarbs: '🌾 Karb',
+    rowFat: '🥑 Yağ',
+    statusBorderline: 'Sınırda',
+    statusRemaining: '{{amount}} kaldı',
+    statusOnTarget: 'Hedefte',
+    statusHigh: 'Yüksek',
+    statusBalanced: 'Dengeli',
+  },
+};
+
+const PROGRESS_EN = {
+  progress: {
+    eyebrow: 'PROGRESS & REPORTS',
+    screenTitle: 'Daily Progress',
+    loading: 'Loading data…',
+    deleteTitle: 'Remove Meal',
+    deleteDesc:
+      'If you think you logged this by mistake, you can remove it.\n\nDo you want to remove "{{food}}"?',
+    cancel: 'Cancel',
+    remove: 'Remove',
+    errorTitle: 'Error',
+    deleteErrorDesc: 'Could not delete meal: {{url}}',
+    reportErrorTitle: 'Report Error',
+    reportErrorDesc: 'Could not generate AI report: {{error}}',
+    unknownError: 'Unknown error',
+    calorieExceeded: 'CALORIE TARGET EXCEEDED',
+    dailyCalorieBalance: 'DAILY CALORIE BALANCE',
+    kcalConsumedSuffix: '/ {{target}} kcal consumed',
+    kcalOverLabel: 'Over kcal',
+    kcalLeftLabel: 'Left kcal',
+    loggedMealsLabel: 'Logged meals',
+    calorieExceededBanner: 'Daily calorie target exceeded by {{amount}} kcal!',
+    goalReached: 'Daily target reached!',
+    goalRemaining: '{{amount}} kcal left to reach your goal',
+    protein: 'PROTEIN',
+    carbs: 'CARBS',
+    healthyFat: 'HEALTHY FAT',
+    todaysMealsTitle: "TODAY'S LOGGED MEALS (AI LOG)",
+    mealsCount: '{{count}} Meals',
+    mealMeta: 'At {{time}} · {{protein}}g Protein · {{carbs}}g Carbs',
+    emptyMealTitle: "You haven't logged any meals today.",
+    emptyMealSub:
+      'Tell AI Coach "I ate 150g chicken and rice" and your meal will appear here automatically.',
+    aiReportTitle: 'AI COACH ANALYSIS REPORT',
+    reportIntro:
+      'Review your nutrition consistency with clear metrics and personalized coaching feedback.',
+    dailyReport: 'Daily Report',
+    weeklyReport: 'Weekly Report',
+    monthlyReport: 'Monthly Report',
+    reportLoading: 'AI Coach is analyzing your data and preparing the table…',
+    colMetric: 'METRIC',
+    colTarget: 'TARGET',
+    colConsumed: 'CONSUMED',
+    colStatus: 'STATUS',
+    rowCalories: '🔥 Calories',
+    rowProtein: '🥩 Protein',
+    rowCarbs: '🌾 Carbs',
+    rowFat: '🥑 Fat',
+    statusBorderline: 'On limit',
+    statusRemaining: '{{amount}} left',
+    statusOnTarget: 'On target',
+    statusHigh: 'High',
+    statusBalanced: 'Balanced',
+  },
+};
+
+try {
+  i18n.addResourceBundle('tr', 'translation', PROGRESS_TR, true, true);
+  i18n.addResourceBundle('en', 'translation', PROGRESS_EN, true, true);
+} catch (_) {}
 
 interface ProgressData {
   targets: {
@@ -90,17 +208,15 @@ const GRAD_EMERALD: GradientColors = ['#34D399', '#059669'];
 const GRAD_AMBER: GradientColors = ['#FCD34D', '#F59E0B'];
 const GRAD_VIOLET: GradientColors = ['#A78BFA', '#7C3AED'];
 const GRAD_DANGER: GradientColors = ['#F87171', '#DC2626'];
-const GRAD_SKY: GradientColors = ['#38BDF8', '#0284C7'];
 const GRAD_WHITE: GradientColors = ['#FFFFFF', '#E7FBF1'];
 
-const SURFACE_EMERALD: GradientColors = ['#FFFFFF', '#F3FBF7', '#E6F8EF'];
 const SURFACE_WARM: GradientColors = ['#FFFFFF', '#FFF8F0', '#FFEFDD'];
 const SURFACE_PLAIN: GradientColors = ['#FFFFFF', '#FFFFFF', '#F8FBFA'];
 
 const TABULAR = { fontVariant: ['tabular-nums'] as ['tabular-nums'] };
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Tasarım Bileşenleri (HomeScreen Uyumlu)
+ * Tasarım Bileşenleri
  * ────────────────────────────────────────────────────────────────────────── */
 
 function FadeInUp({
@@ -347,6 +463,10 @@ function Background() {
  * ────────────────────────────────────────────────────────────────────────── */
 
 export function ProgressScreen() {
+  const { t, i18n: i18nInstance } = useTranslation();
+  const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
+  const localeTag = currentLang === 'en' ? 'en-US' : 'tr-TR';
+
   const userId = useUserStore((s) => Number(s.user?.id) || 1);
   const insets = useSafeAreaInsets();
 
@@ -358,21 +478,30 @@ export function ProgressScreen() {
   const [reportLoading, setReportLoading] = useState(false);
   const [aiReport, setAiReport] = useState<string | null>(null);
 
-  const fetchProgress = useCallback(async (silent = false) => {
-    try {
-      const res = await api.get<ProgressData>(`/progress/${userId}`).catch(() =>
-        api.get<ProgressData>(`/api/progress/${userId}`)
-      );
-      setData(res.data);
-    } catch (err) {
-      console.error('Progress fetch error:', err);
-    } finally {
-      if (!silent) {
-        setLoading(false);
-        setRefreshing(false);
+  const fetchProgress = useCallback(
+    async (silent = false) => {
+      try {
+        const res = await api
+          .get<ProgressData>(`/api/progress/${userId}?lang=${currentLang}`, {
+            headers: { 'Accept-Language': currentLang },
+          })
+          .catch(() =>
+            api.get<ProgressData>(`/progress/${userId}?lang=${currentLang}`, {
+              headers: { 'Accept-Language': currentLang },
+            })
+          );
+        setData(res.data);
+      } catch (err) {
+        console.error('Progress fetch error:', err);
+      } finally {
+        if (!silent) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    }
-  }, [userId]);
+    },
+    [userId, currentLang]
+  );
 
   useEffect(() => {
     fetchProgress(false);
@@ -395,12 +524,12 @@ export function ProgressScreen() {
   const handleDeleteMeal = async (mealId: number, foodName: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     Alert.alert(
-      'Öğünü Kaldır',
-      `Yanlış girdiğinizi düşünüyorsanız kaldırabilirsiniz öğünü.\n\n"${foodName}" öğününü kaldırmak istiyor musunuz?`,
+      t('progress.deleteTitle'),
+      t('progress.deleteDesc', { food: foodName }),
       [
-        { text: 'Vazgeç', style: 'cancel' },
+        { text: t('progress.cancel'), style: 'cancel' },
         {
-          text: 'Kaldır',
+          text: t('progress.remove'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -409,8 +538,10 @@ export function ProgressScreen() {
               fetchProgress(true);
             } catch (err: any) {
               Alert.alert(
-                'Hata',
-                `404 Hatası! İstek atılan yer: ${(err.config?.baseURL || '') + (err.config?.url || '')}`
+                t('progress.errorTitle'),
+                t('progress.deleteErrorDesc', {
+                  url: (err.config?.baseURL || '') + (err.config?.url || ''),
+                })
               );
             }
           },
@@ -426,13 +557,26 @@ export function ProgressScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
     try {
-      const res = await api.post<{ report: string }>(`/progress/${userId}/ai-report`, { period }).catch(() =>
-        api.post<{ report: string }>(`/api/progress/${userId}/ai-report`, { period })
-      );
+      const res = await api
+        .post<{ report: string }>(
+          `/api/progress/${userId}/ai-report`,
+          { period, language: currentLang },
+          { headers: { 'Accept-Language': currentLang } }
+        )
+        .catch(() =>
+          api.post<{ report: string }>(
+            `/progress/${userId}/ai-report`,
+            { period, language: currentLang },
+            { headers: { 'Accept-Language': currentLang } }
+          )
+        );
       setAiReport(res.data.report);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
-      Alert.alert('Rapor Hatası', 'AI raporu oluşturulamadı: ' + (err?.message || 'Bilinmeyen hata'));
+      Alert.alert(
+        t('progress.reportErrorTitle'),
+        t('progress.reportErrorDesc', { error: err?.message || t('progress.unknownError') })
+      );
     } finally {
       setReportLoading(false);
     }
@@ -444,7 +588,7 @@ export function ProgressScreen() {
         <Background />
         <View style={styles.center}>
           <ActivityIndicator size="large" color={C.emerald} />
-          <Text style={styles.loadingText}>Veriler yükleniyor…</Text>
+          <Text style={styles.loadingText}>{t('progress.loading')}</Text>
         </View>
       </View>
     );
@@ -466,7 +610,7 @@ export function ProgressScreen() {
   const currentEatenCal = Number(totals.total_calories || 0);
   const targetCal = Number(targets.calorie_target || 2000);
   const isCalExceeded = currentEatenCal > targetCal;
-  const exceededAmount = currentEatenCal - targetCal;
+  const exceededAmount = Math.round(currentEatenCal - targetCal);
 
   const calProgress = Math.min(100, Math.round((currentEatenCal / (targetCal || 1)) * 100));
   const proteinDiff = Math.round(Number(targets.protein_target) - Number(totals.total_protein));
@@ -496,10 +640,10 @@ export function ProgressScreen() {
           <FadeInUp delay={0} style={styles.topRow}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.eyebrowText} numberOfLines={1}>
-                GELİŞİM & RAPORLAR
+                {t('progress.eyebrow')}
               </Text>
               <Text style={styles.screenTitle} numberOfLines={1}>
-                Günlük İlerleme
+                {t('progress.screenTitle')}
               </Text>
             </View>
           </FadeInUp>
@@ -526,11 +670,15 @@ export function ProgressScreen() {
                     <View style={styles.heroTitleRow}>
                       <View style={styles.heroDot} />
                       <Text style={styles.heroTitle} numberOfLines={1}>
-                        {isCalExceeded ? 'KALORİ HEDEFİ AŞILDI' : 'GÜNLÜK KALORİ DENGESİ'}
+                        {isCalExceeded
+                          ? t('progress.calorieExceeded')
+                          : t('progress.dailyCalorieBalance')}
                       </Text>
                     </View>
                     <View style={styles.heroPercentChip}>
-                      <Text style={styles.heroPercentText}>%{calProgress}</Text>
+                      <Text style={styles.heroPercentText}>
+                        {currentLang === 'en' ? `${calProgress}%` : `%${calProgress}`}
+                      </Text>
                     </View>
                   </View>
 
@@ -542,10 +690,12 @@ export function ProgressScreen() {
                         adjustsFontSizeToFit
                         minimumFontScale={0.6}
                       >
-                        {currentEatenCal.toLocaleString('tr-TR')}
+                        {currentEatenCal.toLocaleString(localeTag)}
                       </Text>
                       <Text style={styles.heroCaption} numberOfLines={1}>
-                        / {targetCal.toLocaleString('tr-TR')} kcal tüketildi
+                        {t('progress.kcalConsumedSuffix', {
+                          target: targetCal.toLocaleString(localeTag),
+                        })}
                       </Text>
                     </View>
 
@@ -555,7 +705,9 @@ export function ProgressScreen() {
                           {isCalExceeded ? `+${exceededAmount}` : Math.max(0, calDiff)}
                         </Text>
                         <Text style={styles.heroStatLabel} numberOfLines={1}>
-                          {isCalExceeded ? 'Aşılan kcal' : 'Kalan kcal'}
+                          {isCalExceeded
+                            ? t('progress.kcalOverLabel')
+                            : t('progress.kcalLeftLabel')}
                         </Text>
                       </View>
                       <View>
@@ -563,7 +715,7 @@ export function ProgressScreen() {
                           {data?.today.meals.length || 0}
                         </Text>
                         <Text style={styles.heroStatLabel} numberOfLines={1}>
-                          Kayıtlı öğün
+                          {t('progress.loggedMealsLabel')}
                         </Text>
                       </View>
                     </View>
@@ -581,15 +733,15 @@ export function ProgressScreen() {
                     <View style={styles.exceededBanner}>
                       <Ionicons name="alert-circle" size={15} color="#FFFFFF" />
                       <Text style={styles.exceededText}>
-                        Günlük kalori hedefi {exceededAmount} kcal aşıldı!
+                        {t('progress.calorieExceededBanner', { amount: exceededAmount })}
                       </Text>
                     </View>
                   ) : (
                     <View style={styles.statusSubTextRow}>
                       <Text style={styles.heroSummaryText} numberOfLines={1}>
                         {calDiff === 0
-                          ? 'Hedefe tam ulaşıldı!'
-                          : `Hedefe ulaşmak için ${calDiff} kcal kaldı`}
+                          ? t('progress.goalReached')
+                          : t('progress.goalRemaining', { amount: calDiff })}
                       </Text>
                     </View>
                   )}
@@ -597,7 +749,7 @@ export function ProgressScreen() {
 
                 <View style={styles.macroPanel}>
                   <MacroTile
-                    label="PROTEİN"
+                    label={t('progress.protein')}
                     icon="barbell-outline"
                     consumed={Number(totals.total_protein)}
                     target={Number(targets.protein_target)}
@@ -606,7 +758,7 @@ export function ProgressScreen() {
                     over={Number(totals.total_protein) > Number(targets.protein_target)}
                   />
                   <MacroTile
-                    label="KARB"
+                    label={t('progress.carbs')}
                     icon="nutrition-outline"
                     consumed={Number(totals.total_carbs)}
                     target={Number(targets.carbs_target)}
@@ -614,7 +766,7 @@ export function ProgressScreen() {
                     accent={C.amber}
                   />
                   <MacroTile
-                    label="SAĞLIKLI YAĞ"
+                    label={t('progress.healthyFat')}
                     icon="pie-chart-outline"
                     consumed={Number(totals.total_fats)}
                     target={Number(targets.fats_target)}
@@ -650,11 +802,13 @@ export function ProgressScreen() {
                     <Ionicons name="restaurant-outline" size={14} color="#FFFFFF" />
                   </LinearGradient>
                   <Text style={styles.cardTagTitle} numberOfLines={1}>
-                    BUGÜN YENENLER (AI GÜNLÜK)
+                    {t('progress.todaysMealsTitle')}
                   </Text>
                 </View>
                 <View style={styles.countBadge}>
-                  <Text style={styles.countBadgeText}>{data?.today.meals.length || 0} Öğün</Text>
+                  <Text style={styles.countBadgeText}>
+                    {t('progress.mealsCount', { count: data?.today.meals.length || 0 })}
+                  </Text>
                 </View>
               </View>
 
@@ -665,7 +819,10 @@ export function ProgressScreen() {
                       key={m.id}
                       style={[
                         styles.mealItemRow,
-                        idx === data.today.meals.length - 1 && { borderBottomWidth: 0, paddingBottom: 4 },
+                        idx === data.today.meals.length - 1 && {
+                          borderBottomWidth: 0,
+                          paddingBottom: 4,
+                        },
                       ]}
                     >
                       <TouchableOpacity
@@ -682,7 +839,11 @@ export function ProgressScreen() {
                           {m.food_name}
                         </Text>
                         <Text style={styles.mealItemMeta} numberOfLines={1}>
-                          Saat {m.time} · {m.protein_g}g Protein · {m.carbs_g}g Karb
+                          {t('progress.mealMeta', {
+                            time: m.time,
+                            protein: m.protein_g,
+                            carbs: m.carbs_g,
+                          })}
                         </Text>
                       </View>
 
@@ -697,10 +858,8 @@ export function ProgressScreen() {
                   <View style={styles.emptyIconCircle}>
                     <Ionicons name="chatbubble-ellipses-outline" size={24} color={C.emerald} />
                   </View>
-                  <Text style={styles.emptyMealTitle}>Bugün henüz bir öğün kaydetmedin.</Text>
-                  <Text style={styles.emptyMealSub}>
-                    AI Koç'a "150 gr tavuk pilav yedim" yaz, öğünün otomatik olarak buraya eklensin.
-                  </Text>
+                  <Text style={styles.emptyMealTitle}>{t('progress.emptyMealTitle')}</Text>
+                  <Text style={styles.emptyMealSub}>{t('progress.emptyMealSub')}</Text>
                 </View>
               )}
             </Surface>
@@ -728,21 +887,19 @@ export function ProgressScreen() {
                     <Ionicons name="sparkles" size={14} color="#FFFFFF" />
                   </LinearGradient>
                   <Text style={[styles.cardTagTitle, { color: '#B45309' }]} numberOfLines={1}>
-                    AI KOÇ ANALİZ RAPORU
+                    {t('progress.aiReportTitle')}
                   </Text>
                 </View>
               </View>
 
-              <Text style={styles.reportIntroText}>
-                Beslenme disiplinini net veriler ve kişiselleştirilmiş koçluk geri bildirimiyle incele.
-              </Text>
+              <Text style={styles.reportIntroText}>{t('progress.reportIntro')}</Text>
 
               <View style={styles.periodTabsRow}>
                 {(
                   [
-                    { key: 'daily', label: 'Günlük Rapor' },
-                    { key: 'weekly', label: 'Haftalık Rapor' },
-                    { key: 'monthly', label: 'Aylık Rapor' },
+                    { key: 'daily', label: t('progress.dailyReport') },
+                    { key: 'weekly', label: t('progress.weeklyReport') },
+                    { key: 'monthly', label: t('progress.monthlyReport') },
                   ] as const
                 ).map((item) => {
                   const active = reportPeriod === item.key;
@@ -753,7 +910,12 @@ export function ProgressScreen() {
                       disabled={reportLoading}
                       style={[styles.periodTabBtn, active && styles.periodTabBtnActive]}
                     >
-                      <Text style={[styles.periodTabBtnText, active && styles.periodTabBtnTextActive]}>
+                      <Text
+                        style={[
+                          styles.periodTabBtnText,
+                          active && styles.periodTabBtnTextActive,
+                        ]}
+                      >
                         {item.label}
                       </Text>
                     </Pressable>
@@ -764,9 +926,7 @@ export function ProgressScreen() {
               {reportLoading && (
                 <View style={styles.reportLoadingBox}>
                   <ActivityIndicator size="small" color={C.emerald} />
-                  <Text style={styles.reportLoadingText}>
-                    AI Koç verilerini analiz edip tabloyu hazırlıyor…
-                  </Text>
+                  <Text style={styles.reportLoadingText}>{t('progress.reportLoading')}</Text>
                 </View>
               )}
 
@@ -774,14 +934,20 @@ export function ProgressScreen() {
                 <View style={{ marginTop: 12 }}>
                   <View style={styles.tableCard}>
                     <View style={styles.tableHeaderRow}>
-                      <Text style={[styles.tableHeadCell, { flex: 1.2 }]}>METRİK</Text>
-                      <Text style={styles.tableHeadCell}>HEDEF</Text>
-                      <Text style={styles.tableHeadCell}>ALINAN</Text>
-                      <Text style={[styles.tableHeadCell, { textAlign: 'right' }]}>DURUM</Text>
+                      <Text style={[styles.tableHeadCell, { flex: 1.2 }]}>
+                        {t('progress.colMetric')}
+                      </Text>
+                      <Text style={styles.tableHeadCell}>{t('progress.colTarget')}</Text>
+                      <Text style={styles.tableHeadCell}>{t('progress.colConsumed')}</Text>
+                      <Text style={[styles.tableHeadCell, { textAlign: 'right' }]}>
+                        {t('progress.colStatus')}
+                      </Text>
                     </View>
 
                     <View style={styles.tableBodyRow}>
-                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🔥 Kalori</Text>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>
+                        {t('progress.rowCalories')}
+                      </Text>
                       <Text style={styles.tableBodyVal}>{targetCal}</Text>
                       <Text style={styles.tableBodyVal}>{currentEatenCal}</Text>
                       <View style={{ flex: 1, alignItems: 'flex-end' }}>
@@ -800,15 +966,17 @@ export function ProgressScreen() {
                             {isCalExceeded
                               ? `+${exceededAmount}`
                               : calDiff === 0
-                              ? 'Sınırda'
-                              : `${calDiff} kaldı`}
+                              ? t('progress.statusBorderline')
+                              : t('progress.statusRemaining', { amount: calDiff })}
                           </Text>
                         </View>
                       </View>
                     </View>
 
                     <View style={styles.tableBodyRow}>
-                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🥩 Protein</Text>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>
+                        {t('progress.rowProtein')}
+                      </Text>
                       <Text style={styles.tableBodyVal}>{targets.protein_target}g</Text>
                       <Text style={styles.tableBodyVal}>
                         {Math.round(Number(totals.total_protein))}g
@@ -826,14 +994,16 @@ export function ProgressScreen() {
                               proteinDiff > 10 ? styles.pillTextAmber : styles.pillTextGreen,
                             ]}
                           >
-                            {proteinDiff > 0 ? `-${proteinDiff}g` : 'Hedefte'}
+                            {proteinDiff > 0 ? `-${proteinDiff}g` : t('progress.statusOnTarget')}
                           </Text>
                         </View>
                       </View>
                     </View>
 
                     <View style={styles.tableBodyRow}>
-                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🌾 Karb</Text>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>
+                        {t('progress.rowCarbs')}
+                      </Text>
                       <Text style={styles.tableBodyVal}>{targets.carbs_target}g</Text>
                       <Text style={styles.tableBodyVal}>
                         {Math.round(Number(totals.total_carbs))}g
@@ -841,14 +1011,18 @@ export function ProgressScreen() {
                       <View style={{ flex: 1, alignItems: 'flex-end' }}>
                         <View style={[styles.statusPill, styles.pillSlate]}>
                           <Text style={[styles.statusPillText, styles.pillTextSlate]}>
-                            %{Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}
+                            {currentLang === 'en'
+                              ? `${Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}%`
+                              : `%${Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}`}
                           </Text>
                         </View>
                       </View>
                     </View>
 
                     <View style={[styles.tableBodyRow, { borderBottomWidth: 0 }]}>
-                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🥑 Yağ</Text>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>
+                        {t('progress.rowFat')}
+                      </Text>
                       <Text style={styles.tableBodyVal}>{targets.fats_target}g</Text>
                       <Text style={styles.tableBodyVal}>
                         {Math.round(Number(totals.total_fats))}g
@@ -870,7 +1044,9 @@ export function ProgressScreen() {
                                 : styles.pillTextSlate,
                             ]}
                           >
-                            {totals.total_fats > targets.fats_target ? 'Yüksek' : 'Dengeli'}
+                            {totals.total_fats > targets.fats_target
+                              ? t('progress.statusHigh')
+                              : t('progress.statusBalanced')}
                           </Text>
                         </View>
                       </View>
@@ -905,18 +1081,34 @@ function ReportCardsViewer({ report }: { report: string }) {
         let borderColor = C.hairline;
         let badgeColor = C.emerald;
 
-        if (title.toLowerCase().includes('özet')) {
+        const lowerTitle = title.toLowerCase();
+        if (lowerTitle.includes('özet') || lowerTitle.includes('summary')) {
           iconName = 'analytics-outline';
           badgeColor = C.sky;
-        } else if (title.toLowerCase().includes('ihtiyaç') || title.toLowerCase().includes('kalan')) {
+        } else if (
+          lowerTitle.includes('ihtiyaç') ||
+          lowerTitle.includes('kalan') ||
+          lowerTitle.includes('need') ||
+          lowerTitle.includes('remaining')
+        ) {
           iconName = 'alert-circle-outline';
           badgeColor = '#D97706';
-        } else if (title.toLowerCase().includes('öğün') || title.toLowerCase().includes('tavsiye')) {
+        } else if (
+          lowerTitle.includes('öğün') ||
+          lowerTitle.includes('tavsiye') ||
+          lowerTitle.includes('meal') ||
+          lowerTitle.includes('recommend')
+        ) {
           iconName = 'fast-food-outline';
           cardBg = '#F0FDF4';
           borderColor = '#A7F3D0';
           badgeColor = C.emerald;
-        } else if (title.toLowerCase().includes('hatırlatma') || title.toLowerCase().includes('kapanış')) {
+        } else if (
+          lowerTitle.includes('hatırlatma') ||
+          lowerTitle.includes('kapanış') ||
+          lowerTitle.includes('reminder') ||
+          lowerTitle.includes('closing')
+        ) {
           iconName = 'shield-checkmark-outline';
           badgeColor = '#6366F1';
         }
@@ -926,7 +1118,9 @@ function ReportCardsViewer({ report }: { report: string }) {
             {title ? (
               <View style={styles.aiCardHeader}>
                 <Ionicons name={iconName} size={15} color={badgeColor} />
-                <Text style={[styles.aiCardTitle, { color: badgeColor }]}>{title.toUpperCase()}</Text>
+                <Text style={[styles.aiCardTitle, { color: badgeColor }]}>
+                  {title.toUpperCase()}
+                </Text>
               </View>
             ) : null}
             <Text style={styles.aiCardBody}>{body || sec}</Text>
@@ -995,10 +1189,21 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.06)',
   },
   heroTop: { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 22 },
-  heroHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  heroHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
   heroTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
   heroDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#FFFFFF' },
-  heroTitle: { flexShrink: 1, fontSize: 11.5, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.9 },
+  heroTitle: {
+    flexShrink: 1,
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.9,
+  },
   heroPercentChip: {
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -1016,7 +1221,14 @@ const styles = StyleSheet.create({
     letterSpacing: -2,
     ...TABULAR,
   },
-  heroCaption: { fontSize: 13.5, fontWeight: '600', color: '#FFFFFF', opacity: 0.88, marginTop: 2, ...TABULAR },
+  heroCaption: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    opacity: 0.88,
+    marginTop: 2,
+    ...TABULAR,
+  },
   heroStats: {
     flexShrink: 0,
     maxWidth: '44%',

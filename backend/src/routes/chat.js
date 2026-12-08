@@ -7,6 +7,15 @@ const checkLimit = require('../middleware/checkLimit');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
+function resolveLang(req) {
+  const raw =
+    req.body?.language ||
+    req.query?.lang ||
+    req.headers['accept-language'] ||
+    'tr';
+  return String(raw).toLowerCase().startsWith('en') ? 'en' : 'tr';
+}
+
 // ============================================================================
 // 1. ZAMAN VE TARİH YARDIMCISI (Gece 03:00 İstanbul Döngüsü)
 // ============================================================================
@@ -20,7 +29,7 @@ function getIstanbulDateString() {
 }
 
 // ============================================================================
-// 2. CANLI KİLO TAKİBİ ALGILAYICI ("2 kilo verdim", "58 kiloya düştüm")
+// 2. CANLI KİLO TAKİBİ ALGILAYICI (TR & EN)
 // ============================================================================
 async function checkAndApplyWeightUpdate(userMessage, userObj) {
   const norm = userMessage
@@ -38,23 +47,50 @@ async function checkAndApplyWeightUpdate(userMessage, userObj) {
   const currentWeight = parseFloat(userObj.weight_kg || userObj.weight || 60);
   let newWeight = null;
 
-  const directMatch = norm.match(
+  const directMatchTr = norm.match(
     /(?:guncel\s+kilom|kilom|agirligim)?\s*(\d{2,3}(?:\.\d+)?)\s*(?:kiloya\s+(?:dustum|ciktim|ulastim|geldim)|kilo\s+oldum|kiloyum|kg\s+oldum)/i
   );
-  if (directMatch) {
-    const val = parseFloat(directMatch[1]);
+  if (directMatchTr) {
+    const val = parseFloat(directMatchTr[1]);
     if (val >= 30 && val <= 250) newWeight = val;
   }
 
   if (newWeight === null) {
-    const diffMatch = norm.match(
+    const directMatchEn = norm.match(
+      /(?:my\s+(?:current\s+)?weight\s+is|i\s+weigh|down\s+to|up\s+to|reached|i\s+am\s+now)\s*(\d{2,3}(?:\.\d+)?)\s*(?:kg|kgs|kilograms)?\b/i
+    );
+    if (directMatchEn) {
+      const val = parseFloat(directMatchEn[1]);
+      if (val >= 30 && val <= 250) newWeight = val;
+    }
+  }
+
+  if (newWeight === null) {
+    const diffMatchTr = norm.match(
       /(\d+(?:\.\d+)?)\s*(?:kilo|kg)\s*(verdim|kaybettim|dustum|aldim|kazandim|ciktim)/i
     );
-    if (diffMatch) {
-      const diff = parseFloat(diffMatch[1]);
-      const action = diffMatch[2];
+    if (diffMatchTr) {
+      const diff = parseFloat(diffMatchTr[1]);
+      const action = diffMatchTr[2];
       if (diff > 0 && diff <= 50) {
         if (['verdim', 'kaybettim', 'dustum'].includes(action)) {
+          newWeight = Number((currentWeight - diff).toFixed(1));
+        } else {
+          newWeight = Number((currentWeight + diff).toFixed(1));
+        }
+      }
+    }
+  }
+
+  if (newWeight === null) {
+    const diffMatchEn = norm.match(
+      /\b(lost|dropped|gained|put\s+on)\s+(\d+(?:\.\d+)?)\s*(?:kg|kgs|kilos|kilograms)\b/i
+    );
+    if (diffMatchEn) {
+      const action = diffMatchEn[1];
+      const diff = parseFloat(diffMatchEn[2]);
+      if (diff > 0 && diff <= 50) {
+        if (action.startsWith('lost') || action.startsWith('dropped')) {
           newWeight = Number((currentWeight - diff).toFixed(1));
         } else {
           newWeight = Number((currentWeight + diff).toFixed(1));
@@ -88,40 +124,40 @@ const CHAT_RESPONSE_SCHEMA = {
     is_food_log: {
       type: 'BOOLEAN',
       description:
-        'Kullanıcı yediği veya içtiği bir şeyi günlüğüne kaydetmek istiyorsa true; sadece soru soruyorsa, tavsiye istiyorsa veya kilo güncelliyorsa false.',
+        'True if the user wants to log food or drink they consumed; false if asking a question, seeking advice, or updating weight.',
     },
     reply: {
       type: 'STRING',
       description:
-        'Danışana gösterilecek kısa, samimi ve akıcı Türkçe koçluk/onay mesajı. Makro değerleri uzun paragraflar halinde tekrarlamadan özet mesaj yaz.',
+        'Short, warm, and natural coaching/confirmation message strictly in the requested language.',
     },
     items: {
       type: 'ARRAY',
       description:
-        'is_food_log true ise mesajdaki her bir yiyecek ve içeceğin ayrı ayrı hesaplanmış besin değerleri. is_food_log false ise boş dizi [].',
+        'If is_food_log is true, each individual food/drink item with calculated macros in the requested language. Empty array [] if false.',
       items: {
         type: 'OBJECT',
         properties: {
           food_name: {
             type: 'STRING',
             description:
-              'Kullanıcının söylediği tekil besin adı ve parantez içinde miktarı. Asla "/" ile kategori gruplaması yapma.',
+              'Single food name and portion in parentheses in the requested language. Never group with "/".',
           },
           calories: {
             type: 'NUMBER',
-            description: 'Belirtilen miktar için hesaplanan kalori değeri (kcal).',
+            description: 'Calculated calories (kcal).',
           },
           protein_g: {
             type: 'NUMBER',
-            description: 'Belirtilen miktar için hesaplanan protein değeri (gram).',
+            description: 'Calculated protein (g).',
           },
           carbs_g: {
             type: 'NUMBER',
-            description: 'Belirtilen miktar için hesaplanan karbonhidrat değeri (gram).',
+            description: 'Calculated carbs (g).',
           },
           fats_g: {
             type: 'NUMBER',
-            description: 'Belirtilen miktar için hesaplanan yağ değeri (gram).',
+            description: 'Calculated fats (g).',
           },
         },
         required: ['food_name', 'calories', 'protein_g', 'carbs_g', 'fats_g'],
@@ -210,19 +246,24 @@ function buildMacroSummary(items) {
 router.post('/', checkLimit, async (req, res) => {
   const message = req.body?.message;
   const targetUserId = Number(req.body?.userId || req.user?.id);
+  const lang = resolveLang(req);
 
   if (!message || !message.trim()) {
-    return res.status(400).json({ error: 'Mesaj boş olamaz.' });
+    return res.status(400).json({
+      error: lang === 'en' ? 'Message cannot be empty.' : 'Mesaj boş olamaz.',
+    });
   }
 
   try {
     const userRes = await db.query('SELECT * FROM users WHERE id = $1 LIMIT 1', [targetUserId]);
     if (userRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Kullanıcı bulunamadı.' });
+      return res.status(404).json({
+        error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.',
+      });
     }
 
     let u = userRes.rows[0];
-    const displayName = u.name ? u.name.trim() : 'Dostum';
+    const displayName = u.name ? u.name.trim() : lang === 'en' ? 'Friend' : 'Dostum';
     const logDateStr = getIstanbulDateString();
 
     // 1. Canlı Kilo Güncellemesi Kontrolü
@@ -243,18 +284,52 @@ router.post('/', checkLimit, async (req, res) => {
       );
 
       const userProfileContext = [
-        `Ad: ${displayName}`,
-        u.weight_kg ? `Kilo: ${u.weight_kg} kg` : null,
-        u.height_cm ? `Boy: ${u.height_cm} cm` : null,
-        u.goal ? `Hedef: ${u.goal}` : null,
-        u.calorie_target ? `Günlük Kalori Hedefi: ${u.calorie_target} kcal` : null,
-        u.protein_target ? `Günlük Protein Hedefi: ${u.protein_target}g` : null,
+        `Name: ${displayName}`,
+        u.weight_kg ? `Weight: ${u.weight_kg} kg` : null,
+        u.height_cm ? `Height: ${u.height_cm} cm` : null,
+        u.goal ? `Goal: ${u.goal}` : null,
+        u.calorie_target ? `Daily Calorie Target: ${u.calorie_target} kcal` : null,
+        u.protein_target ? `Daily Protein Target: ${u.protein_target}g` : null,
       ]
         .filter(Boolean)
         .join(' | ');
 
-      const prompt = updatedUserFromWeight
-        ? `Sen DietCo profesyonel beslenme ve fitness koçusun.
+      const prompt =
+        lang === 'en'
+          ? updatedUserFromWeight
+            ? `You are DietCo, a professional nutrition and fitness coach.
+LANGUAGE RULE: Respond strictly in natural, fluent ENGLISH.
+Client Info: ${userProfileContext}
+The client updated their weight and the new weight has been saved as ${u.weight_kg} kg.
+Rules:
+- Set is_food_log strictly to false and items to [].
+- Congratulate the client on their updated weight (${u.weight_kg} kg) and give brief motivation in English.
+
+Client Message: "${message}"`
+            : `You are DietCo, a professional nutrition and fitness coach.
+LANGUAGE RULE: Respond strictly in natural, fluent ENGLISH (both "reply" and every "food_name" in "items" must be in English).
+
+Client Info: ${userProfileContext}
+
+Tasks & Rules:
+1. MEAL LOG DETECTION:
+   - If the client states foods or drinks they ate/drank (e.g., "I ate", "I had", "drank", "log", "add", or listed food items), set "is_food_log": true.
+   - If the client is only asking a question or seeking advice, set "is_food_log": false and "items": [].
+
+2. AUTOMATIC NUTRITION & MACRO CALCULATION (when is_food_log is true):
+   - Detect EVERY individual food and drink in the message and add each as a separate object in "items".
+   - Auto-correct minor typos from context.
+   - Account for cooking method and portion units (grams, ml, piece, slice, tablespoon, teaspoon, cup, bowl, serving, scoop) to calculate accurate calories (kcal), protein_g, carbs_g, and fats_g.
+   - NEVER group food names with "/"; write the single food name in English with its portion in parentheses.
+
+3. RESPONSE ("reply") FORMAT:
+   - For meal logs, do not ask for confirmation; write a short, friendly confirmation note in English (do not repeat long macro lists in "reply" since the UI renders a macro card).
+   - For questions/chat, give a concise, science-backed, motivating answer in English (max 3-4 sentences).
+
+Client Message: "${message}"`
+          : updatedUserFromWeight
+          ? `Sen DietCo profesyonel beslenme ve fitness koçusun.
+DİL KURALI: Yanıtını kesinlikle akıcı TÜRKÇE ver.
 Danışan Bilgileri: ${userProfileContext}
 Danışan kilosunu güncelledi ve yeni kilosu veritabanına ${u.weight_kg} kg olarak işlendi.
 Kurallar:
@@ -262,7 +337,8 @@ Kurallar:
 - Danışanı yeni kilosu (${u.weight_kg} kg) için tebrik et ve kısa motivasyon ver.
 
 Danışan Mesajı: "${message}"`
-        : `Sen DietCo profesyonel beslenme ve fitness koçusun.
+          : `Sen DietCo profesyonel beslenme ve fitness koçusun.
+DİL KURALI: Yanıtını ("reply") ve "items" içindeki tüm "food_name" alanlarını kesinlikle TÜRKÇE üret.
 Danışan Bilgileri: ${userProfileContext}
 
 Görev ve Kurallar:
@@ -319,9 +395,15 @@ Danışan Mesajı: "${message}"`;
       console.error('⚠️ Gemini Flash Hatası:', err.message);
 
       if (updatedUserFromWeight) {
-        reply = `Harika ${displayName}! Güncel kilonu ${u.weight_kg} kg olarak profiline işledim. Hedefine adım adım ilerliyorsun! 💪`;
+        reply =
+          lang === 'en'
+            ? `Awesome ${displayName}! I've updated your current weight to ${u.weight_kg} kg in your profile. Keep up the great progress! 💪`
+            : `Harika ${displayName}! Güncel kilonu ${u.weight_kg} kg olarak profiline işledim. Hedefine adım adım ilerliyorsun! 💪`;
       } else {
-        reply = `Şu an yapay zeka servisinde kısa bir yoğunluk yaşanıyor ${displayName}. Lütfen birkaç saniye içinde mesajını tekrar gönder, hemen hesaplayıp kaydedeyim.`;
+        reply =
+          lang === 'en'
+            ? `The AI service is experiencing brief high traffic right now, ${displayName}. Please resend your message in a few seconds and I'll calculate and log it right away.`
+            : `Şu an yapay zeka servisinde kısa bir yoğunluk yaşanıyor ${displayName}. Lütfen birkaç saniye içinde mesajını tekrar gönder, hemen hesaplayıp kaydedeyim.`;
       }
     }
 
@@ -339,7 +421,7 @@ Danışan Mesajı: "${message}"`;
               VALUES ($1, $2, $3, $4, $5, $6, $7::date, NOW())`,
               [
                 targetUserId,
-                item.food_name || 'Öğün',
+                item.food_name || (lang === 'en' ? 'Meal' : 'Öğün'),
                 Math.round(item.calories || 0),
                 parseFloat(item.protein_g || 0),
                 parseFloat(item.carbs_g || 0),
@@ -377,7 +459,9 @@ Danışan Mesajı: "${message}"`;
     });
   } catch (fatalError) {
     console.error('Fatal Chat Error:', fatalError);
-    return res.status(500).json({ error: 'Sunucu hatası oluştu.' });
+    return res.status(500).json({
+      error: lang === 'en' ? 'Server error occurred.' : 'Sunucu hatası oluştu.',
+    });
   }
 });
 

@@ -171,6 +171,9 @@ export function useDashboard(userId: number | null) {
   return useQuery({
     queryKey: ['dashboard', userId],
     enabled: !!userId,
+    staleTime: 2 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
     queryFn: async () => (await api.get<DashboardData>(`/dashboard/${userId}`)).data,
   });
 }
@@ -179,6 +182,9 @@ export function useMealPlan(userId: number | null) {
   return useQuery({
     queryKey: ['meal-plan', userId],
     enabled: !!userId,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
     queryFn: async () => (await api.get<MealPlan>(`/api/meal-plan/${userId}`)).data,
   });
 }
@@ -277,6 +283,8 @@ export function useProgressPhotos(userId: number | null) {
   return useQuery({
     queryKey: ['progress-photos', userId],
     enabled: !!userId,
+    staleTime: 2 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<ProgressPhoto[]>(`/progress-photos/${userId}`)).data,
   });
@@ -353,6 +361,7 @@ export function usePhotoAnalysis(userId: number | null, isPremium: boolean, phot
     // Only run for premium users with at least one photo.
     enabled: !!userId && isPremium && photoCount > 0,
     staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     retry: false,
     queryFn: async () => {
       const { data } = await api.get<PhotoAnalysis>(`/progress-photos/${userId}/analysis`);
@@ -389,6 +398,7 @@ export function usePlanAdjustment(userId: number | null, enabled = true) {
     queryKey: ['plan-adjustment', userId],
     enabled: !!userId && enabled,
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<PlanAdjustment>(`/premium/plan-adjustment/${userId}`)).data,
   });
@@ -442,6 +452,7 @@ export function useWeeklyReport(userId: number | null, enabled = true) {
     queryKey: ['weekly-report', userId],
     enabled: !!userId && enabled,
     staleTime: 60 * 60_000, // weekly report — cache for an hour
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<WeeklyReport>(`/premium/weekly-report/${userId}`)).data,
   });
@@ -541,6 +552,7 @@ export function usePlanRationale(userId: number | null, enabled = true) {
     queryKey: ['plan-rationale', userId],
     enabled: !!userId && enabled,
     staleTime: 60 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<PlanRationale>(`/premium/plan-rationale/${userId}`)).data,
   });
@@ -574,6 +586,8 @@ export function useGoalSimulation(userId: number | null, enabled = true) {
   return useQuery({
     queryKey: ['goal-simulation', userId],
     enabled: !!userId && enabled,
+    staleTime: 2 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<GoalSimulation>(`/premium/goal-simulation/${userId}`)).data,
   });
@@ -638,6 +652,7 @@ export function useExercises(filters: ExerciseFilters) {
   return useQuery({
     queryKey: ['exercises', filters],
     staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<Exercise[]>('/exercises', { params: filters })).data,
   });
@@ -648,6 +663,7 @@ export function useExerciseDetail(id: string | null) {
     queryKey: ['exercise', id],
     enabled: !!id,
     staleTime: 60 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<Exercise>(`/exercises/${id}`)).data,
   });
@@ -687,6 +703,7 @@ export function useExerciseRecommendation(userId: number | null) {
     queryKey: ['exercise-recommendation', userId],
     enabled: !!userId,
     staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<ExerciseRecommendation>(`/exercises/recommendations/${userId}`)).data,
   });
@@ -730,6 +747,8 @@ export function useMealPhotos(userId: number | null) {
   return useQuery({
     queryKey: ['meal-photos', userId],
     enabled: !!userId,
+    staleTime: 2 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (await api.get<MealPhotoRow[]>(`/premium/meal-photo/${userId}`)).data,
   });

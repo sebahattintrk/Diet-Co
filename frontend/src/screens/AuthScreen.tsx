@@ -18,37 +18,327 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@/api/client';
 import { useUserStore } from '@/store/userStore';
+import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
+
+const AUTH_TR = {
+  auth: {
+    brandSubLogin: 'Kişisel AI diyetisyenine tekrar hoş geldin!',
+    brandSubSignup: 'Hedeflerine yapay zeka desteğiyle ulaşmaya başla.',
+    tabSignup: 'Kayıt Ol',
+    tabLogin: 'Giriş Yap',
+    fullNameLabel: 'AD SOYAD',
+    fullNamePlaceholder: 'Adınız Soyadınız',
+    emailLabel: 'E-POSTA',
+    passwordLabel: 'ŞİFRE',
+    passwordConfirmLabel: 'ŞİFRE TEKRAR',
+    termsLink: 'Kullanım Koşulları',
+    andText: ' ve ',
+    kvkkLink: 'KVKK Aydınlatma Metni',
+    termsSuffix: "'ni okudum, kabul ediyorum.",
+    loginBtn: 'Giriş Yap',
+    continueCreateProfile: 'Devam Et (Profilini Oluştur) →',
+    missingInfoTitle: 'Eksik Bilgi',
+    missingEmailPass: 'Lütfen e-posta ve şifrenizi girin.',
+    loginFailedTitle: 'Giriş Yapılamadı',
+    loginFailedDesc: 'Bilgilerinizi kontrol edin.',
+    missingNameDesc: 'Lütfen adınızı ve soyadınızı girin.',
+    passMismatchTitle: 'Şifre Uyuşmazlığı',
+    passMismatchDesc: 'Girdiğiniz şifreler birbiriyle eşleşmiyor.',
+    securityWarnTitle: 'Güvenlik Uyarısı',
+    securityWarnDesc: 'Şifreniz en az 6 karakterden oluşmalıdır.',
+    consentRequiredTitle: 'Onay Gerekiyor',
+    consentRequiredDesc: 'Lütfen Kullanım Koşulları ve KVKK metnini onaylayın.',
+    step1Badge: 'ADIM 1 / 6',
+    step1Title: 'Ana Hedefin Nedir?',
+    step1Sub: 'Yapay zeka koçun kalori ve protein dengesini buna göre kuracak.',
+    backBtn: 'Geri',
+    continueBtn: 'Devam Et →',
+    step2Badge: 'ADIM 2 / 6',
+    step2Title: 'Fiziksel Bilgilerin',
+    step2Sub:
+      'Cinsiyet ve doğum tarihin, bazal metabolizma hızını (BMR) ve kalori hedefini kusursuz hesaplamak için temel faktördür.',
+    genderLabel: 'BİYOLOJİK CİNSİYET',
+    maleTitle: 'Erkek',
+    femaleTitle: 'Kadın',
+    birthDateLabel: 'DOĞUM TARİHİN',
+    ageBadge: '{{age}} Yaşında',
+    dayPlaceholder: 'Gün (DD)',
+    monthPlaceholder: 'Ay (MM)',
+    yearPlaceholder: 'Yıl (YYYY)',
+    heightLabel: 'BOYUN (CM)',
+    heightPlaceholder: 'Örn: 178',
+    weightLabel: 'KİLON (KG)',
+    weightPlaceholder: 'Örn: 76.5',
+    goToMeasurementsBtn: 'Vücut Ölçülerine Geç →',
+    step3Badge: 'ADIM 3 / 6',
+    step3Title: 'Vücut Ölçülerin',
+    step3Sub:
+      'Gelişimini santim santim takip edebilmek için mezura ölçülerini gir. Bilmiyorsan şimdilik atlayabilirsin.',
+    requiredMeasures: 'ZORUNLU ÖLÇÜLER (CM)',
+    waistLabel: 'BEL ÇEVRESİ *',
+    waistPlaceholder: 'Örn: 82',
+    armLabel: 'KOL (BICEPS) *',
+    armPlaceholder: 'Örn: 36',
+    shoulderLabel: 'OMUZ ÇEVRESİ *',
+    shoulderPlaceholder: 'Örn: 118',
+    rightLegLabel: 'SAĞ BACAK *',
+    rightLegPlaceholder: 'Örn: 56',
+    leftLegLabel: 'SOL BACAK *',
+    leftLegPlaceholder: 'Örn: 56',
+    optionalMeasures: 'OPSİYONEL ÖLÇÜLER (CM)',
+    chestLabel: 'GÖĞÜS ÇEVRESİ',
+    hipLabel: 'KALÇA ÇEVRESİ',
+    optionalPlaceholder: 'Opsiyonel',
+    missingMeasureTitle: 'Eksik Ölçü',
+    missingMeasureDesc:
+      'Lütfen zorunlu alanları doldurun veya bilmiyorsanız "Şimdilik Atla" seçeneğine dokunun.',
+    skipMeasurementsBtn: 'Ölçülerimi bilmiyorum, şimdilik atla',
+    step4Badge: 'ADIM 4 / 6',
+    step4Title: 'Günlük Aktivite & Meslek',
+    step4Sub:
+      'Günlük yaktığın enerjiyi (TDEE) hesaplayabilmemiz için spor sıklığını ve iş yerindeki temponu öğrenelim.',
+    workoutDaysLabel: 'HAFTADA KAÇ GÜN SPOR YAPIYORSUN?',
+    workoutHoursLabel: 'GÜNLÜK ORTALAMA SPOR SÜRESİ (SAAT)',
+    workoutHoursPlaceholder: 'Örn: 1.5',
+    occupationLabel: 'GÜNDELİK MESLEĞİN / UĞRAŞIN',
+    occupationPlaceholder: 'Örn: Yazılımcı, Öğrenci, Garson, Kurye...',
+    workActivityLabel: 'İŞ YERİNDEKİ HAREKETLİLİK DÜZEYİ',
+    goToHealthBtn: 'Sağlık Durumuna Geç →',
+    step5Badge: 'ADIM 5 / 6',
+    step5Title: 'Sağlık & Rahatsızlıklar',
+    step5Sub:
+      'Yapay zeka koçun sana zarar verebilecek besinleri (örneğin çölyak için beyaz ekmek, diyabet için rafine şeker vb.) asla menüne eklemez.',
+    healthWarningText:
+      'Belirttiğiniz tüm rahatsızlıklar, öğün ve tarif üretiminde sıkı bir filtre olarak kullanılır.',
+    selectConditionsLabel: 'VARSA RAHATSIZLIKLARINI SEÇİN',
+    customConditionLabel: 'DİĞER VEYA ÖZEL HASSASİYETLERİN (İSTEĞE BAĞLI)',
+    customConditionPlaceholder:
+      'Örn: Fıstık alerjisi, böbrek taşı, gut hastalığı, safra kesesi problemi...',
+    goToLifestyleBtn: 'Beslenme Tercihlerine Geç →',
+    skipHealthBtn: 'Herhangi bir rahatsızlığım yok, atla',
+    step6Badge: 'ADIM 6 / 6',
+    step6Title: 'Beslenme Tercihlerin',
+    step6Sub: 'Yapay zeka plan çıkarırken bütçeni aşmaz, sevmediğin yemekleri önermez.',
+    dislikedLabel: 'SEVMEDİĞİN VEYA TÜKETMEDİĞİN BESİNLER',
+    dislikedPlaceholder: 'Örn: Pırasa, mantar, balık, sakatat, brokoli (virgülle ayırabilirsin)',
+    budgetLabel: 'AYLIK TAHMİNİ YEMEK BÜTÇEN (TL - İSTEĞE BAĞLI)',
+    budgetPlaceholder: 'Örn: 4000',
+    calculatePlanBtn: 'Planımı Güvenle Hesapla 🚀',
+    registerFailedTitle: 'Kayıt Başarısız',
+    phase1: 'Biyolojik cinsiyetine göre bazal metabolizma hızın (BMR) hesaplanıyor...',
+    phase2: 'Vücut ölçülerin ve kas/yağ orantın analiz ediliyor...',
+    phase3: 'Kişisel rahatsızlıklarına özel besin filtreleri uygulanıyor...',
+    phase4: 'Kişisel AI koçun hazır! Başlıyoruz...',
+    modalTermsTitle: 'Kullanım Koşulları',
+    modalKvkkTitle: 'KVKK Aydınlatma Metni',
+    modalAcceptBtn: 'Okudum, Kabul Ediyorum',
+    goals: {
+      fat_loss: { title: 'Kilo Vermek', desc: 'Yağ oranını düşür, fit bir görünüme kavuş' },
+      muscle_gain: { title: 'Kas Kazanımı', desc: 'Hacim kazan, güç ve kas kütleni artır' },
+      weight_gain: { title: 'Kilo Almak', desc: 'Sağlıklı kalori fazlasıyla kilo al' },
+      maintain: { title: 'Formu Korumak', desc: 'Mevcut kilonu koruyup sağlıklı beslen' },
+    },
+    activities: {
+      sedentary: { title: 'Masa Başı / Hareketsiz', desc: 'Günün çoğunda oturarak' },
+      light: { title: 'Hafif Hareketli', desc: 'Ara sıra ayakta ve yürüme' },
+      moderate: { title: 'Orta / Tempolu', desc: 'Sürekli ayakta ve hareket halinde' },
+      heavy: { title: 'Ağır Fiziksel Emek', desc: 'Yoğun bedensel efor ve yük taşıma' },
+    },
+    conditions: {
+      colyak: 'Çölyak Hastalığı',
+      gluten: 'Gluten Hassasiyeti',
+      laktoz: 'Laktoz İntoleransı',
+      insulin: 'İnsülin Direnci',
+      diyabet1: 'Tip 1 Diyabet',
+      diyabet2: 'Tip 2 Diyabet',
+      tansiyon: 'Hipertansiyon',
+      kolesterol: 'Yüksek Kolesterol',
+      hasimato: 'Haşimato Tiroidi',
+      hipotiroidi: 'Hipotiroidi',
+      reflu: 'Reflü',
+      gastrit: 'Gastrit',
+    },
+  },
+};
+
+const AUTH_EN = {
+  auth: {
+    brandSubLogin: 'Welcome back to your personal AI nutritionist!',
+    brandSubSignup: 'Start reaching your fitness goals powered by AI.',
+    tabSignup: 'Sign Up',
+    tabLogin: 'Log In',
+    fullNameLabel: 'FULL NAME',
+    fullNamePlaceholder: 'Your Full Name',
+    emailLabel: 'EMAIL',
+    passwordLabel: 'PASSWORD',
+    passwordConfirmLabel: 'CONFIRM PASSWORD',
+    termsLink: 'Terms of Use',
+    andText: ' and ',
+    kvkkLink: 'Privacy & Data Protection Policy',
+    termsSuffix: ' — I have read and accept.',
+    loginBtn: 'Log In',
+    continueCreateProfile: 'Continue (Build Your Profile) →',
+    missingInfoTitle: 'Missing Information',
+    missingEmailPass: 'Please enter your email and password.',
+    loginFailedTitle: 'Login Failed',
+    loginFailedDesc: 'Please check your credentials.',
+    missingNameDesc: 'Please enter your full name.',
+    passMismatchTitle: 'Password Mismatch',
+    passMismatchDesc: 'The passwords you entered do not match.',
+    securityWarnTitle: 'Security Notice',
+    securityWarnDesc: 'Your password must be at least 6 characters long.',
+    consentRequiredTitle: 'Consent Required',
+    consentRequiredDesc: 'Please accept the Terms of Use and Privacy Policy.',
+    step1Badge: 'STEP 1 / 6',
+    step1Title: 'What Is Your Main Goal?',
+    step1Sub: 'Your AI coach will tailor your calorie and protein targets accordingly.',
+    backBtn: 'Back',
+    continueBtn: 'Continue →',
+    step2Badge: 'STEP 2 / 6',
+    step2Title: 'Physical Details',
+    step2Sub:
+      'Your biological sex and birth date are key factors for accurately calculating your Basal Metabolic Rate (BMR) and calorie target.',
+    genderLabel: 'BIOLOGICAL SEX',
+    maleTitle: 'Male',
+    femaleTitle: 'Female',
+    birthDateLabel: 'DATE OF BIRTH',
+    ageBadge: '{{age}} Years Old',
+    dayPlaceholder: 'Day (DD)',
+    monthPlaceholder: 'Month (MM)',
+    yearPlaceholder: 'Year (YYYY)',
+    heightLabel: 'HEIGHT (CM)',
+    heightPlaceholder: 'e.g. 178',
+    weightLabel: 'WEIGHT (KG)',
+    weightPlaceholder: 'e.g. 76.5',
+    goToMeasurementsBtn: 'Next: Body Measurements →',
+    step3Badge: 'STEP 3 / 6',
+    step3Title: 'Body Measurements',
+    step3Sub:
+      'Enter your tape measurements to track your progress centimeter by centimeter. You can skip this for now if unsure.',
+    requiredMeasures: 'REQUIRED MEASUREMENTS (CM)',
+    waistLabel: 'WAIST *',
+    waistPlaceholder: 'e.g. 82',
+    armLabel: 'ARM (BICEPS) *',
+    armPlaceholder: 'e.g. 36',
+    shoulderLabel: 'SHOULDERS *',
+    shoulderPlaceholder: 'e.g. 118',
+    rightLegLabel: 'RIGHT THIGH *',
+    rightLegPlaceholder: 'e.g. 56',
+    leftLegLabel: 'LEFT THIGH *',
+    leftLegPlaceholder: 'e.g. 56',
+    optionalMeasures: 'OPTIONAL MEASUREMENTS (CM)',
+    chestLabel: 'CHEST',
+    hipLabel: 'HIPS',
+    optionalPlaceholder: 'Optional',
+    missingMeasureTitle: 'Missing Measurement',
+    missingMeasureDesc:
+      'Please fill in the required fields or tap "Skip for Now" if you do not know them.',
+    skipMeasurementsBtn: "I don't know my measurements, skip for now",
+    step4Badge: 'STEP 4 / 6',
+    step4Title: 'Daily Activity & Occupation',
+    step4Sub:
+      'Let us know your workout frequency and daily work pace to calculate your Total Daily Energy Expenditure (TDEE).',
+    workoutDaysLabel: 'HOW MANY DAYS A WEEK DO YOU WORK OUT?',
+    workoutHoursLabel: 'AVERAGE DAILY WORKOUT DURATION (HOURS)',
+    workoutHoursPlaceholder: 'e.g. 1.5',
+    occupationLabel: 'DAILY OCCUPATION / PROFESSION',
+    occupationPlaceholder: 'e.g. Software Engineer, Student, Server, Courier...',
+    workActivityLabel: 'WORKPLACE ACTIVITY LEVEL',
+    goToHealthBtn: 'Next: Health Conditions →',
+    step5Badge: 'STEP 5 / 6',
+    step5Title: 'Health & Conditions',
+    step5Sub:
+      'Your AI coach will strictly exclude foods that may harm you (e.g. white bread for celiac, refined sugar for diabetes).',
+    healthWarningText:
+      'All selected conditions act as a strict safety filter during meal and recipe generation.',
+    selectConditionsLabel: 'SELECT ANY APPLICABLE CONDITIONS',
+    customConditionLabel: 'OTHER OR SPECIFIC SENSITIVITIES (OPTIONAL)',
+    customConditionPlaceholder:
+      'e.g. Peanut allergy, kidney stones, gout, gallbladder sensitivity...',
+    goToLifestyleBtn: 'Next: Food Preferences →',
+    skipHealthBtn: 'I have no health conditions, skip',
+    step6Badge: 'STEP 6 / 6',
+    step6Title: 'Food Preferences',
+    step6Sub: 'Your AI plan stays within your budget and avoids foods you dislike.',
+    dislikedLabel: 'DISLIKED OR AVOIDED FOODS',
+    dislikedPlaceholder: 'e.g. Leeks, mushrooms, fish, offal, broccoli (comma-separated)',
+    budgetLabel: 'ESTIMATED MONTHLY FOOD BUDGET (OPTIONAL)',
+    budgetPlaceholder: 'e.g. 4000',
+    calculatePlanBtn: 'Safely Calculate My Plan 🚀',
+    registerFailedTitle: 'Registration Failed',
+    phase1: 'Calculating your Basal Metabolic Rate (BMR) based on biological sex...',
+    phase2: 'Analyzing your body measurements and muscle/fat ratio...',
+    phase3: 'Applying personalized dietary safety filters for your health profile...',
+    phase4: 'Your personal AI coach is ready! Let’s begin...',
+    modalTermsTitle: 'Terms of Use',
+    modalKvkkTitle: 'Privacy & Data Protection Policy',
+    modalAcceptBtn: 'I Have Read and Accept',
+    goals: {
+      fat_loss: { title: 'Lose Weight', desc: 'Lower body fat percentage and get lean' },
+      muscle_gain: { title: 'Build Muscle', desc: 'Gain volume, strength, and lean mass' },
+      weight_gain: { title: 'Gain Weight', desc: 'Gain weight with a healthy calorie surplus' },
+      maintain: { title: 'Maintain Form', desc: 'Maintain your current weight and eat clean' },
+    },
+    activities: {
+      sedentary: { title: 'Desk / Sedentary', desc: 'Seated for most of the day' },
+      light: { title: 'Lightly Active', desc: 'Occasionally standing and walking' },
+      moderate: { title: 'Moderate / Active', desc: 'Frequently on your feet and moving' },
+      heavy: { title: 'Heavy Physical Labor', desc: 'Intense physical effort and lifting' },
+    },
+    conditions: {
+      colyak: 'Celiac Disease',
+      gluten: 'Gluten Sensitivity',
+      laktoz: 'Lactose Intolerance',
+      insulin: 'Insulin Resistance',
+      diyabet1: 'Type 1 Diabetes',
+      diyabet2: 'Type 2 Diabetes',
+      tansiyon: 'Hypertension',
+      kolesterol: 'High Cholesterol',
+      hasimato: "Hashimoto's Thyroiditis",
+      hipotiroidi: 'Hypothyroidism',
+      reflu: 'Acid Reflux (GERD)',
+      gastrit: 'Gastritis',
+    },
+  },
+};
+
+try {
+  i18n.addResourceBundle('tr', 'translation', AUTH_TR, true, true);
+  i18n.addResourceBundle('en', 'translation', AUTH_EN, true, true);
+} catch (_) {}
 
 type Step = 'auth' | 'goal' | 'biometrics' | 'measurements' | 'activity' | 'health' | 'lifestyle' | 'processing';
 type LegalModalType = 'terms' | 'kvkk' | null;
 
-const GOALS = [
-  { id: 'fat_loss', title: 'Kilo Vermek', desc: 'Yağ oranını düşür, fit bir görünüme kavuş', icon: 'flame' },
-  { id: 'muscle_gain', title: 'Kas Kazanımı', desc: 'Hacim kazan, güç ve kas kütleni artır', icon: 'barbell' },
-  { id: 'weight_gain', title: 'Kilo Almak', desc: 'Sağlıklı kalori fazlasıyla kilo al', icon: 'trending-up' },
-  { id: 'maintain', title: 'Formu Korumak', desc: 'Mevcut kilonu koruyup sağlıklı beslen', icon: 'shield-checkmark' },
-];
+const GOAL_DEFS = [
+  { id: 'fat_loss', icon: 'flame' },
+  { id: 'muscle_gain', icon: 'barbell' },
+  { id: 'weight_gain', icon: 'trending-up' },
+  { id: 'maintain', icon: 'shield-checkmark' },
+] as const;
 
-// 🩺 Ayrıştırılmış Bağımsız Hastalık Listesi (Her Biri Ayrı Kutu)
-const COMMON_HEALTH_CONDITIONS = [
-  { id: 'colyak', label: 'Çölyak Hastalığı', icon: 'nutrition-outline' },
-  { id: 'gluten', label: 'Gluten Hassasiyeti', icon: 'nutrition-outline' },
-  { id: 'laktoz', label: 'Laktoz İntoleransı', icon: 'water-outline' },
-  { id: 'insulin', label: 'İnsülin Direnci', icon: 'fitness-outline' },
-  { id: 'diyabet1', label: 'Tip 1 Diyabet', icon: 'medical-outline' },
-  { id: 'diyabet2', label: 'Tip 2 Diyabet', icon: 'medical-outline' },
-  { id: 'tansiyon', label: 'Hipertansiyon', icon: 'pulse-outline' },
-  { id: 'kolesterol', label: 'Yüksek Kolesterol', icon: 'heart-outline' },
-  { id: 'hasimato', label: 'Haşimato Tiroidi', icon: 'body-outline' },
-  { id: 'hipotiroidi', label: 'Hipotiroidi', icon: 'body-outline' },
-  { id: 'reflu', label: 'Reflü', icon: 'flame-outline' },
-  { id: 'gastrit', label: 'Gastrit', icon: 'flame-outline' },
-];
+const CONDITION_DEFS = [
+  { id: 'colyak', trLabel: 'Çölyak Hastalığı', icon: 'nutrition-outline' },
+  { id: 'gluten', trLabel: 'Gluten Hassasiyeti', icon: 'nutrition-outline' },
+  { id: 'laktoz', trLabel: 'Laktoz İntoleransı', icon: 'water-outline' },
+  { id: 'insulin', trLabel: 'İnsülin Direnci', icon: 'fitness-outline' },
+  { id: 'diyabet1', trLabel: 'Tip 1 Diyabet', icon: 'medical-outline' },
+  { id: 'diyabet2', trLabel: 'Tip 2 Diyabet', icon: 'medical-outline' },
+  { id: 'tansiyon', trLabel: 'Hipertansiyon', icon: 'pulse-outline' },
+  { id: 'kolesterol', trLabel: 'Yüksek Kolesterol', icon: 'heart-outline' },
+  { id: 'hasimato', trLabel: 'Haşimato Tiroidi', icon: 'body-outline' },
+  { id: 'hipotiroidi', trLabel: 'Hipotiroidi', icon: 'body-outline' },
+  { id: 'reflu', trLabel: 'Reflü', icon: 'flame-outline' },
+  { id: 'gastrit', trLabel: 'Gastrit', icon: 'flame-outline' },
+] as const;
 
 export const AuthScreen = () => {
+  const { t, i18n: i18nInstance } = useTranslation();
+  const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
   const setAuth = useUserStore((s) => s.setAuth);
 
   const [step, setStep] = useState<Step>('auth');
@@ -67,10 +357,8 @@ export const AuthScreen = () => {
   const [finalToken, setFinalToken] = useState<string>('');
 
   const [selectedGoal, setSelectedGoal] = useState('muscle_gain');
-  
-  // 🚻 Biyolojik Cinsiyet
   const [gender, setGender] = useState<'male' | 'female'>('male');
-  
+
   const [birthDay, setBirthDay] = useState('');
   const [birthMonth, setBirthMonth] = useState('');
   const [birthYear, setBirthYear] = useState('');
@@ -99,14 +387,22 @@ export const AuthScreen = () => {
   const [dislikedFoods, setDislikedFoods] = useState('');
   const [budget, setBudget] = useState('');
 
-  const toggleCondition = (label: string) => {
+  const handleSwitchLanguage = async (lang: AppLanguage) => {
+    if (lang === currentLang) return;
     try {
       Haptics.selectionAsync();
     } catch (_) {}
-    if (selectedConditions.includes(label)) {
-      setSelectedConditions((prev) => prev.filter((item) => item !== label));
+    await changeAppLanguage(lang);
+  };
+
+  const toggleCondition = (trLabel: string) => {
+    try {
+      Haptics.selectionAsync();
+    } catch (_) {}
+    if (selectedConditions.includes(trLabel)) {
+      setSelectedConditions((prev) => prev.filter((item) => item !== trLabel));
     } else {
-      setSelectedConditions((prev) => [...prev, label]);
+      setSelectedConditions((prev) => [...prev, trLabel]);
     }
   };
 
@@ -133,10 +429,12 @@ export const AuthScreen = () => {
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
-  const [processPhase, setProcessPhase] = useState('Biyolojik cinsiyetine göre bazal metabolizma hızın (BMR) hesaplanıyor...');
+  const [processPhase, setProcessPhase] = useState('');
 
   useEffect(() => {
     if (step === 'processing') {
+      setProcessPhase(t('auth.phase1'));
+
       Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, { toValue: 1.2, duration: 800, useNativeDriver: true }),
@@ -150,40 +448,49 @@ export const AuthScreen = () => {
         useNativeDriver: false,
       }).start();
 
-      setTimeout(() => {
-        setProcessPhase('Vücut ölçülerin ve kas/yağ orantın analiz ediliyor...');
+      const t1 = setTimeout(() => {
+        setProcessPhase(t('auth.phase2'));
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }, 1200);
 
-      setTimeout(() => {
-        setProcessPhase('Kişisel rahatsızlıklarına özel besin filtreleri uygulanıyor...');
+      const t2 = setTimeout(() => {
+        setProcessPhase(t('auth.phase3'));
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       }, 2400);
 
-      setTimeout(async () => {
-        setProcessPhase('Kişisel AI koçun hazır! Başlıyoruz...');
+      const t3 = setTimeout(async () => {
+        setProcessPhase(t('auth.phase4'));
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        
+
         if (finalToken && finalUser) {
           await setAuth(finalToken, finalUser);
         }
       }, 3700);
+
+      return () => {
+        clearTimeout(t1);
+        clearTimeout(t2);
+        clearTimeout(t3);
+      };
     }
-  }, [step, finalToken, finalUser]);
+  }, [step, finalToken, finalUser, t]);
 
   const handleInitialAuth = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Eksik Bilgi', 'Lütfen e-posta ve şifrenizi girin.');
+      Alert.alert(t('auth.missingInfoTitle'), t('auth.missingEmailPass'));
       return;
     }
 
     if (isLogin) {
       setLoading(true);
       try {
-        const res = await api.post('/api/auth/login', { email, password });
+        const res = await api.post('/api/auth/login', { email, password, language: currentLang });
         await setAuth(res.data.token, res.data.user);
       } catch (err: any) {
-        Alert.alert('Giriş Yapılamadı', err?.response?.data?.error || 'Bilgilerinizi kontrol edin.');
+        Alert.alert(
+          t('auth.loginFailedTitle'),
+          err?.response?.data?.error || t('auth.loginFailedDesc')
+        );
       } finally {
         setLoading(false);
       }
@@ -191,19 +498,19 @@ export const AuthScreen = () => {
     }
 
     if (!name.trim()) {
-      Alert.alert('Eksik Bilgi', 'Lütfen adınızı ve soyadınızı girin.');
+      Alert.alert(t('auth.missingInfoTitle'), t('auth.missingNameDesc'));
       return;
     }
     if (password !== passwordConfirm) {
-      Alert.alert('Şifre Uyuşmazlığı', 'Girdiğiniz şifreler birbiriyle eşleşmiyor.');
+      Alert.alert(t('auth.passMismatchTitle'), t('auth.passMismatchDesc'));
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Güvenlik Uyarısı', 'Şifreniz en az 6 karakterden oluşmalıdır.');
+      Alert.alert(t('auth.securityWarnTitle'), t('auth.securityWarnDesc'));
       return;
     }
     if (!agreedTerms) {
-      Alert.alert('Onay Gerekiyor', 'Lütfen Kullanım Koşulları ve KVKK metnini onaylayın.');
+      Alert.alert(t('auth.consentRequiredTitle'), t('auth.consentRequiredDesc'));
       return;
     }
 
@@ -213,10 +520,7 @@ export const AuthScreen = () => {
 
   const handleMeasurementsSubmit = () => {
     if (!waistCm || !armCm || !shoulderCm || !rightLegCm || !leftLegCm) {
-      Alert.alert(
-        'Eksik Ölçü',
-        'Lütfen zorunlu alanları doldurun veya bilmiyorsanız "Şimdilik Atla" seçeneğine dokunun.'
-      );
+      Alert.alert(t('auth.missingMeasureTitle'), t('auth.missingMeasureDesc'));
       return;
     }
     Haptics.selectionAsync();
@@ -265,6 +569,7 @@ export const AuthScreen = () => {
         health_conditions: combinedHealthConditions,
         disliked_foods: dislikedFoods,
         budget: budget ? parseFloat(budget) : null,
+        language: currentLang,
       };
 
       const res = await api.post('/api/auth/complete-registration', payload);
@@ -272,7 +577,7 @@ export const AuthScreen = () => {
       setFinalUser(res.data.user);
       setStep('processing');
     } catch (err: any) {
-      Alert.alert('Kayıt Başarısız', err?.response?.data?.error || err.message);
+      Alert.alert(t('auth.registerFailedTitle'), err?.response?.data?.error || err.message);
     } finally {
       setLoading(false);
     }
@@ -284,7 +589,7 @@ export const AuthScreen = () => {
         <View style={styles.cinematicCenter}>
           <Animated.View style={[styles.aiCoreGlow, { transform: [{ scale: pulseAnim }] }]}>
             <View style={styles.aiCoreInner}>
-              <Ionicons name="sparkles" size={48} color="#059669" />
+              <Ionicons name="sparkles" size={48} color="#FFFFFF" />
             </View>
           </Animated.View>
 
@@ -315,8 +620,38 @@ export const AuthScreen = () => {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Üst Sağ Dil Seçici */}
+          <View style={styles.langRow}>
+            <View style={styles.langSwitch}>
+              {(
+                [
+                  { code: 'tr', flag: '🇹🇷', label: 'TR' },
+                  { code: 'en', flag: '🇬🇧', label: 'EN' },
+                ] as const
+              ).map((item) => {
+                const active = currentLang === item.code;
+                return (
+                  <TouchableOpacity
+                    key={item.code}
+                    onPress={() => handleSwitchLanguage(item.code)}
+                    style={[styles.langChip, active && styles.langChipActive]}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.langFlag}>{item.flag}</Text>
+                    <Text style={[styles.langCode, active && styles.langCodeActive]}>
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
           {step === 'auth' && (
             <>
               <View style={styles.header}>
@@ -329,7 +664,7 @@ export const AuthScreen = () => {
                 </View>
                 <Text style={styles.brandTitle}>DietCo</Text>
                 <Text style={styles.brandSubtitle}>
-                  {isLogin ? 'Kişisel AI diyetisyenine tekrar hoş geldin!' : 'Hedeflerine yapay zeka desteğiyle ulaşmaya başla.'}
+                  {isLogin ? t('auth.brandSubLogin') : t('auth.brandSubSignup')}
                 </Text>
               </View>
 
@@ -338,23 +673,27 @@ export const AuthScreen = () => {
                   style={[styles.tabBtn, !isLogin && styles.tabBtnActive]}
                   onPress={() => setIsLogin(false)}
                 >
-                  <Text style={[styles.tabBtnText, !isLogin && styles.tabBtnTextActive]}>Kayıt Ol</Text>
+                  <Text style={[styles.tabBtnText, !isLogin && styles.tabBtnTextActive]}>
+                    {t('auth.tabSignup')}
+                  </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.tabBtn, isLogin && styles.tabBtnActive]}
                   onPress={() => setIsLogin(true)}
                 >
-                  <Text style={[styles.tabBtnText, isLogin && styles.tabBtnTextActive]}>Giriş Yap</Text>
+                  <Text style={[styles.tabBtnText, isLogin && styles.tabBtnTextActive]}>
+                    {t('auth.tabLogin')}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.form}>
                 {!isLogin && (
                   <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>AD SOYAD</Text>
+                    <Text style={styles.inputLabel}>{t('auth.fullNameLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Adınız Soyadınız"
+                      placeholder={t('auth.fullNamePlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={name}
                       onChangeText={setName}
@@ -364,10 +703,10 @@ export const AuthScreen = () => {
                 )}
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>E-POSTA</Text>
+                  <Text style={styles.inputLabel}>{t('auth.emailLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="isim@gmail.com"
+                    placeholder="name@gmail.com"
                     placeholderTextColor="#9CA3AF"
                     value={email}
                     onChangeText={setEmail}
@@ -377,7 +716,7 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>ŞİFRE</Text>
+                  <Text style={styles.inputLabel}>{t('auth.passwordLabel')}</Text>
                   <TextInput
                     style={styles.input}
                     placeholder="••••••••"
@@ -391,7 +730,7 @@ export const AuthScreen = () => {
                 {!isLogin && (
                   <>
                     <View style={styles.inputGroup}>
-                      <Text style={styles.inputLabel}>ŞİFRE TEKRAR</Text>
+                      <Text style={styles.inputLabel}>{t('auth.passwordConfirmLabel')}</Text>
                       <TextInput
                         style={styles.input}
                         placeholder="••••••••"
@@ -406,7 +745,9 @@ export const AuthScreen = () => {
                       <TouchableOpacity
                         style={[styles.checkbox, agreedTerms && styles.checkboxActive]}
                         onPress={() => {
-                          try { Haptics.selectionAsync(); } catch (_) {}
+                          try {
+                            Haptics.selectionAsync();
+                          } catch (_) {}
                           setAgreedTerms(!agreedTerms);
                         }}
                         activeOpacity={0.8}
@@ -420,16 +761,16 @@ export const AuthScreen = () => {
                             style={styles.legalLinkText}
                             onPress={() => setLegalModal('terms')}
                           >
-                            Kullanım Koşulları
+                            {t('auth.termsLink')}
                           </Text>
-                          {' ve '}
+                          {t('auth.andText')}
                           <Text
                             style={styles.legalLinkText}
                             onPress={() => setLegalModal('kvkk')}
                           >
-                            KVKK Aydınlatma Metni
+                            {t('auth.kvkkLink')}
                           </Text>
-                          'ni okudum, kabul ediyorum.
+                          {t('auth.termsSuffix')}
                         </Text>
                       </View>
                     </View>
@@ -445,7 +786,7 @@ export const AuthScreen = () => {
                     <ActivityIndicator color="#FFFFFF" />
                   ) : (
                     <Text style={styles.submitBtnText}>
-                      {isLogin ? 'Giriş Yap' : 'Devam Et (Profilini Oluştur) →'}
+                      {isLogin ? t('auth.loginBtn') : t('auth.continueCreateProfile')}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -455,12 +796,12 @@ export const AuthScreen = () => {
 
           {step === 'goal' && (
             <View>
-              <Text style={styles.stepBadge}>ADIM 1 / 6</Text>
-              <Text style={styles.wizardTitle}>Ana Hedefin Nedir?</Text>
-              <Text style={styles.wizardSub}>Yapay zeka koçun kalori ve protein dengesini buna göre kuracak.</Text>
+              <Text style={styles.stepBadge}>{t('auth.step1Badge')}</Text>
+              <Text style={styles.wizardTitle}>{t('auth.step1Title')}</Text>
+              <Text style={styles.wizardSub}>{t('auth.step1Sub')}</Text>
 
               <View style={{ gap: 12, marginTop: 20 }}>
-                {GOALS.map((g) => {
+                {GOAL_DEFS.map((g) => {
                   const active = selectedGoal === g.id;
                   return (
                     <TouchableOpacity
@@ -472,11 +813,17 @@ export const AuthScreen = () => {
                       }}
                     >
                       <View style={[styles.goalIconBox, active && styles.goalIconBoxActive]}>
-                        <Ionicons name={g.icon as any} size={22} color={active ? '#FFFFFF' : '#059669'} />
+                        <Ionicons
+                          name={g.icon as any}
+                          size={22}
+                          color={active ? '#FFFFFF' : '#059669'}
+                        />
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={[styles.goalTitle, active && styles.goalTitleActive]}>{g.title}</Text>
-                        <Text style={styles.goalDesc}>{g.desc}</Text>
+                        <Text style={[styles.goalTitle, active && styles.goalTitleActive]}>
+                          {t(`auth.goals.${g.id}.title`)}
+                        </Text>
+                        <Text style={styles.goalDesc}>{t(`auth.goals.${g.id}.desc`)}</Text>
                       </View>
                       {active && <Ionicons name="checkmark-circle" size={22} color="#059669" />}
                     </TouchableOpacity>
@@ -486,7 +833,7 @@ export const AuthScreen = () => {
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 28 }}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('auth')}>
-                  <Text style={styles.backBtnText}>Geri</Text>
+                  <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.submitBtn, { flex: 2 }]}
@@ -495,7 +842,7 @@ export const AuthScreen = () => {
                     setStep('biometrics');
                   }}
                 >
-                  <Text style={styles.submitBtnText}>Devam Et →</Text>
+                  <Text style={styles.submitBtnText}>{t('auth.continueBtn')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -503,16 +850,13 @@ export const AuthScreen = () => {
 
           {step === 'biometrics' && (
             <View>
-              <Text style={styles.stepBadge}>ADIM 2 / 6</Text>
-              <Text style={styles.wizardTitle}>Fiziksel Bilgilerin</Text>
-              <Text style={styles.wizardSub}>
-                Cinsiyet ve doğum tarihin, bazal metabolizma hızını (BMR) ve kalori hedefini kusursuz hesaplamak için temel faktördür.
-              </Text>
+              <Text style={styles.stepBadge}>{t('auth.step2Badge')}</Text>
+              <Text style={styles.wizardTitle}>{t('auth.step2Title')}</Text>
+              <Text style={styles.wizardSub}>{t('auth.step2Sub')}</Text>
 
               <View style={{ gap: 16, marginTop: 20 }}>
-                {/* 🚻 Cinsiyet Seçimi */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>BİYOLOJİK CİNSİYET</Text>
+                  <Text style={styles.inputLabel}>{t('auth.genderLabel')}</Text>
                   <View style={{ flexDirection: 'row', gap: 12, marginTop: 4 }}>
                     <TouchableOpacity
                       style={[styles.genderCard, gender === 'male' && styles.genderCardActive]}
@@ -522,11 +866,27 @@ export const AuthScreen = () => {
                       }}
                       activeOpacity={0.8}
                     >
-                      <View style={[styles.genderIconBox, gender === 'male' && styles.genderIconBoxActive]}>
-                        <Ionicons name="man" size={22} color={gender === 'male' ? '#FFFFFF' : '#0284C7'} />
+                      <View
+                        style={[
+                          styles.genderIconBox,
+                          gender === 'male' && styles.genderIconBoxActive,
+                        ]}
+                      >
+                        <Ionicons
+                          name="man"
+                          size={22}
+                          color={gender === 'male' ? '#FFFFFF' : '#0284C7'}
+                        />
                       </View>
                       <View>
-                        <Text style={[styles.genderTitle, gender === 'male' && styles.genderTitleActive]}>Erkek</Text>
+                        <Text
+                          style={[
+                            styles.genderTitle,
+                            gender === 'male' && styles.genderTitleActive,
+                          ]}
+                        >
+                          {t('auth.maleTitle')}
+                        </Text>
                         <Text style={styles.genderSub}>BMR +5 kcal</Text>
                       </View>
                       <View style={{ marginLeft: 'auto' }}>
@@ -546,11 +906,27 @@ export const AuthScreen = () => {
                       }}
                       activeOpacity={0.8}
                     >
-                      <View style={[styles.genderIconBox, gender === 'female' && styles.genderIconBoxActive]}>
-                        <Ionicons name="woman" size={22} color={gender === 'female' ? '#FFFFFF' : '#EC4899'} />
+                      <View
+                        style={[
+                          styles.genderIconBox,
+                          gender === 'female' && styles.genderIconBoxActive,
+                        ]}
+                      >
+                        <Ionicons
+                          name="woman"
+                          size={22}
+                          color={gender === 'female' ? '#FFFFFF' : '#EC4899'}
+                        />
                       </View>
                       <View>
-                        <Text style={[styles.genderTitle, gender === 'female' && styles.genderTitleActive]}>Kadın</Text>
+                        <Text
+                          style={[
+                            styles.genderTitle,
+                            gender === 'female' && styles.genderTitleActive,
+                          ]}
+                        >
+                          {t('auth.femaleTitle')}
+                        </Text>
                         <Text style={styles.genderSub}>BMR -161 kcal</Text>
                       </View>
                       <View style={{ marginLeft: 'auto' }}>
@@ -565,12 +941,21 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <Text style={styles.inputLabel}>DOĞUM TARİHİN</Text>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 4,
+                    }}
+                  >
+                    <Text style={styles.inputLabel}>{t('auth.birthDateLabel')}</Text>
                     {calculatedAge && (
                       <View style={styles.ageBadge}>
                         <Ionicons name="gift-outline" size={12} color="#059669" />
-                        <Text style={styles.ageBadgeText}>{calculatedAge} Yaşında</Text>
+                        <Text style={styles.ageBadgeText}>
+                          {t('auth.ageBadge', { age: calculatedAge })}
+                        </Text>
                       </View>
                     )}
                   </View>
@@ -579,7 +964,7 @@ export const AuthScreen = () => {
                     <View style={{ flex: 1 }}>
                       <TextInput
                         style={[styles.input, { textAlign: 'center' }]}
-                        placeholder="Gün (DD)"
+                        placeholder={t('auth.dayPlaceholder')}
                         placeholderTextColor="#9CA3AF"
                         keyboardType="number-pad"
                         maxLength={2}
@@ -597,7 +982,7 @@ export const AuthScreen = () => {
                       <TextInput
                         ref={monthInputRef}
                         style={[styles.input, { textAlign: 'center' }]}
-                        placeholder="Ay (MM)"
+                        placeholder={t('auth.monthPlaceholder')}
                         placeholderTextColor="#9CA3AF"
                         keyboardType="number-pad"
                         maxLength={2}
@@ -615,7 +1000,7 @@ export const AuthScreen = () => {
                       <TextInput
                         ref={yearInputRef}
                         style={[styles.input, { textAlign: 'center' }]}
-                        placeholder="Yıl (YYYY)"
+                        placeholder={t('auth.yearPlaceholder')}
                         placeholderTextColor="#9CA3AF"
                         keyboardType="number-pad"
                         maxLength={4}
@@ -627,10 +1012,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>BOYUN (CM)</Text>
+                  <Text style={styles.inputLabel}>{t('auth.heightLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Örn: 178"
+                    placeholder={t('auth.heightPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={height}
                     onChangeText={setHeight}
@@ -640,10 +1025,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>KİLON (KG)</Text>
+                  <Text style={styles.inputLabel}>{t('auth.weightLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Örn: 76.5"
+                    placeholder={t('auth.weightPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={weight}
                     onChangeText={setWeight}
@@ -655,17 +1040,21 @@ export const AuthScreen = () => {
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 30 }}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('goal')}>
-                  <Text style={styles.backBtnText}>Geri</Text>
+                  <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.submitBtn, { flex: 2 }, (!height || !weight) && styles.submitBtnDisabled]}
+                  style={[
+                    styles.submitBtn,
+                    { flex: 2 },
+                    (!height || !weight) && styles.submitBtnDisabled,
+                  ]}
                   disabled={!height || !weight}
                   onPress={() => {
                     Haptics.selectionAsync();
                     setStep('measurements');
                   }}
                 >
-                  <Text style={styles.submitBtnText}>Vücut Ölçülerine Geç →</Text>
+                  <Text style={styles.submitBtnText}>{t('auth.goToMeasurementsBtn')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -673,21 +1062,19 @@ export const AuthScreen = () => {
 
           {step === 'measurements' && (
             <View>
-              <Text style={styles.stepBadge}>ADIM 3 / 6</Text>
-              <Text style={styles.wizardTitle}>Vücut Ölçülerin</Text>
-              <Text style={styles.wizardSub}>
-                Gelişimini santim santim takip edebilmek için mezura ölçülerini gir. Bilmiyorsan şimdilik atlayabilirsin.
-              </Text>
+              <Text style={styles.stepBadge}>{t('auth.step3Badge')}</Text>
+              <Text style={styles.wizardTitle}>{t('auth.step3Title')}</Text>
+              <Text style={styles.wizardSub}>{t('auth.step3Sub')}</Text>
 
               <View style={{ gap: 14, marginTop: 20 }}>
-                <Text style={styles.subSectionTitle}>ZORUNLU ÖLÇÜLER (CM)</Text>
+                <Text style={styles.subSectionTitle}>{t('auth.requiredMeasures')}</Text>
 
                 <View style={{ flexDirection: 'row', gap: 12 }}>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>BEL ÇEVRESİ *</Text>
+                    <Text style={styles.inputLabel}>{t('auth.waistLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Örn: 82"
+                      placeholder={t('auth.waistPlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={waistCm}
                       onChangeText={setWaistCm}
@@ -696,10 +1083,10 @@ export const AuthScreen = () => {
                     />
                   </View>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>KOL (BICEPS) *</Text>
+                    <Text style={styles.inputLabel}>{t('auth.armLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Örn: 36"
+                      placeholder={t('auth.armPlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={armCm}
                       onChangeText={setArmCm}
@@ -710,10 +1097,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>OMUZ ÇEVRESİ *</Text>
+                  <Text style={styles.inputLabel}>{t('auth.shoulderLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Örn: 118"
+                    placeholder={t('auth.shoulderPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={shoulderCm}
                     onChangeText={setShoulderCm}
@@ -724,10 +1111,10 @@ export const AuthScreen = () => {
 
                 <View style={{ flexDirection: 'row', gap: 12 }}>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>SAĞ BACAK *</Text>
+                    <Text style={styles.inputLabel}>{t('auth.rightLegLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Örn: 56"
+                      placeholder={t('auth.rightLegPlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={rightLegCm}
                       onChangeText={setRightLegCm}
@@ -736,10 +1123,10 @@ export const AuthScreen = () => {
                     />
                   </View>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>SOL BACAK *</Text>
+                    <Text style={styles.inputLabel}>{t('auth.leftLegLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Örn: 56"
+                      placeholder={t('auth.leftLegPlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={leftLegCm}
                       onChangeText={setLeftLegCm}
@@ -749,14 +1136,16 @@ export const AuthScreen = () => {
                   </View>
                 </View>
 
-                <Text style={[styles.subSectionTitle, { marginTop: 6 }]}>OPSİYONEL ÖLÇÜLER (CM)</Text>
+                <Text style={[styles.subSectionTitle, { marginTop: 6 }]}>
+                  {t('auth.optionalMeasures')}
+                </Text>
 
                 <View style={{ flexDirection: 'row', gap: 12 }}>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>GÖĞÜS ÇEVRESİ</Text>
+                    <Text style={styles.inputLabel}>{t('auth.chestLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Opsiyonel"
+                      placeholder={t('auth.optionalPlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={chestCm}
                       onChangeText={setChestCm}
@@ -765,10 +1154,10 @@ export const AuthScreen = () => {
                     />
                   </View>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>KALÇA ÇEVRESİ</Text>
+                    <Text style={styles.inputLabel}>{t('auth.hipLabel')}</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="Opsiyonel"
+                      placeholder={t('auth.optionalPlaceholder')}
                       placeholderTextColor="#9CA3AF"
                       value={hipCm}
                       onChangeText={setHipCm}
@@ -781,10 +1170,13 @@ export const AuthScreen = () => {
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 24 }}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('biometrics')}>
-                  <Text style={styles.backBtnText}>Geri</Text>
+                  <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.submitBtn, { flex: 2 }]} onPress={handleMeasurementsSubmit}>
-                  <Text style={styles.submitBtnText}>Devam Et →</Text>
+                <TouchableOpacity
+                  style={[styles.submitBtn, { flex: 2 }]}
+                  onPress={handleMeasurementsSubmit}
+                >
+                  <Text style={styles.submitBtnText}>{t('auth.continueBtn')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -795,7 +1187,7 @@ export const AuthScreen = () => {
                   setStep('activity');
                 }}
               >
-                <Text style={styles.skipBtnText}>Ölçülerimi bilmiyorum, şimdilik atla</Text>
+                <Text style={styles.skipBtnText}>{t('auth.skipMeasurementsBtn')}</Text>
                 <Ionicons name="arrow-forward" size={14} color="#6B7280" />
               </TouchableOpacity>
             </View>
@@ -803,15 +1195,13 @@ export const AuthScreen = () => {
 
           {step === 'activity' && (
             <View>
-              <Text style={styles.stepBadge}>ADIM 4 / 6</Text>
-              <Text style={styles.wizardTitle}>Günlük Aktivite & Meslek</Text>
-              <Text style={styles.wizardSub}>
-                Günlük yaktığın enerjiyi (TDEE) hesaplayabilmemiz için spor sıklığını ve iş yerindeki temponu öğrenelim.
-              </Text>
+              <Text style={styles.stepBadge}>{t('auth.step4Badge')}</Text>
+              <Text style={styles.wizardTitle}>{t('auth.step4Title')}</Text>
+              <Text style={styles.wizardSub}>{t('auth.step4Sub')}</Text>
 
               <View style={{ gap: 16, marginTop: 20 }}>
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>HAFTADA KAÇ GÜN SPOR YAPIYORSUN?</Text>
+                  <Text style={styles.inputLabel}>{t('auth.workoutDaysLabel')}</Text>
                   <View style={styles.frequencyRow}>
                     {[0, 1, 2, 3, 4, 5, 6, 7].map((num) => {
                       const active = workoutDays === num;
@@ -824,7 +1214,9 @@ export const AuthScreen = () => {
                             setWorkoutDays(num);
                           }}
                         >
-                          <Text style={[styles.freqBtnText, active && styles.freqBtnTextActive]}>{num}</Text>
+                          <Text style={[styles.freqBtnText, active && styles.freqBtnTextActive]}>
+                            {num}
+                          </Text>
                         </TouchableOpacity>
                       );
                     })}
@@ -832,10 +1224,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>GÜNLÜK ORTALAMA SPOR SÜRESİ (SAAT)</Text>
+                  <Text style={styles.inputLabel}>{t('auth.workoutHoursLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Örn: 1.5"
+                    placeholder={t('auth.workoutHoursPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={workoutHours}
                     onChangeText={setWorkoutHours}
@@ -845,10 +1237,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>GÜNDELİK MESLEĞİN / UĞRAŞIN</Text>
+                  <Text style={styles.inputLabel}>{t('auth.occupationLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Örn: Yazılımcı, Öğrenci, Garson, Kurye..."
+                    placeholder={t('auth.occupationPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={occupation}
                     onChangeText={setOccupation}
@@ -856,14 +1248,16 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>İŞ YERİNDEKİ HAREKETLİLİK DÜZEYİ</Text>
+                  <Text style={styles.inputLabel}>{t('auth.workActivityLabel')}</Text>
                   <View style={{ gap: 8, marginTop: 4 }}>
-                    {[
-                      { id: 'sedentary', title: 'Masa Başı / Hareketsiz', desc: 'Günün çoğunda oturarak', icon: 'laptop-outline' },
-                      { id: 'light', title: 'Hafif Hareketli', desc: 'Ara sıra ayakta ve yürüme', icon: 'walk-outline' },
-                      { id: 'moderate', title: 'Orta / Tempolu', desc: 'Sürekli ayakta ve hareket halinde', icon: 'bicycle-outline' },
-                      { id: 'heavy', title: 'Ağır Fiziksel Emek', desc: 'Yoğun bedensel efor ve yük taşıma', icon: 'barbell-outline' },
-                    ].map((lvl) => {
+                    {(
+                      [
+                        { id: 'sedentary', icon: 'laptop-outline' },
+                        { id: 'light', icon: 'walk-outline' },
+                        { id: 'moderate', icon: 'bicycle-outline' },
+                        { id: 'heavy', icon: 'barbell-outline' },
+                      ] as const
+                    ).map((lvl) => {
                       const active = workActivityLevel === lvl.id;
                       return (
                         <TouchableOpacity
@@ -874,12 +1268,23 @@ export const AuthScreen = () => {
                             setWorkActivityLevel(lvl.id);
                           }}
                         >
-                          <Ionicons name={lvl.icon as any} size={20} color={active ? '#059669' : '#6B7280'} />
+                          <Ionicons
+                            name={lvl.icon as any}
+                            size={20}
+                            color={active ? '#059669' : '#6B7280'}
+                          />
                           <View style={{ flex: 1, marginLeft: 8 }}>
-                            <Text style={[styles.activityCardTitle, active && styles.activityCardTitleActive]}>
-                              {lvl.title}
+                            <Text
+                              style={[
+                                styles.activityCardTitle,
+                                active && styles.activityCardTitleActive,
+                              ]}
+                            >
+                              {t(`auth.activities.${lvl.id}.title`)}
                             </Text>
-                            <Text style={styles.activityCardDesc}>{lvl.desc}</Text>
+                            <Text style={styles.activityCardDesc}>
+                              {t(`auth.activities.${lvl.id}.desc`)}
+                            </Text>
                           </View>
                           <Ionicons
                             name={active ? 'radio-button-on' : 'radio-button-off'}
@@ -895,7 +1300,7 @@ export const AuthScreen = () => {
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 26 }}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('measurements')}>
-                  <Text style={styles.backBtnText}>Geri</Text>
+                  <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.submitBtn, { flex: 2 }]}
@@ -904,7 +1309,7 @@ export const AuthScreen = () => {
                     setStep('health');
                   }}
                 >
-                  <Text style={styles.submitBtnText}>Sağlık Durumuna Geç →</Text>
+                  <Text style={styles.submitBtnText}>{t('auth.goToHealthBtn')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -912,31 +1317,26 @@ export const AuthScreen = () => {
 
           {step === 'health' && (
             <View>
-              <Text style={styles.stepBadge}>ADIM 5 / 6</Text>
-              <Text style={styles.wizardTitle}>Sağlık & Rahatsızlıklar</Text>
-              <Text style={styles.wizardSub}>
-                Yapay zeka koçun sana zarar verebilecek besinleri (örneğin çölyak için beyaz ekmek, diyabet için rafine şeker vb.) asla menüne eklemez.
-              </Text>
+              <Text style={styles.stepBadge}>{t('auth.step5Badge')}</Text>
+              <Text style={styles.wizardTitle}>{t('auth.step5Title')}</Text>
+              <Text style={styles.wizardSub}>{t('auth.step5Sub')}</Text>
 
               <View style={styles.healthWarningBox}>
                 <Ionicons name="shield-checkmark" size={18} color="#059669" />
-                <Text style={styles.healthWarningText}>
-                  Belirttiğiniz tüm rahatsızlıklar, öğün ve tarif üretiminde sıkı bir filtre olarak kullanılır.
-                </Text>
+                <Text style={styles.healthWarningText}>{t('auth.healthWarningText')}</Text>
               </View>
 
               <View style={{ marginTop: 18 }}>
-                <Text style={styles.inputLabel}>VARSA RAHATSIZLIKLARINI SEÇİN</Text>
-                
-                {/* 🩺 Ayrı Ayrı Düzenli 2 Sütunlu Kutucuklar */}
+                <Text style={styles.inputLabel}>{t('auth.selectConditionsLabel')}</Text>
+
                 <View style={styles.diseaseGrid}>
-                  {COMMON_HEALTH_CONDITIONS.map((cond) => {
-                    const isSelected = selectedConditions.includes(cond.label);
+                  {CONDITION_DEFS.map((cond) => {
+                    const isSelected = selectedConditions.includes(cond.trLabel);
                     return (
                       <TouchableOpacity
                         key={cond.id}
                         style={[styles.diseaseCard, isSelected && styles.diseaseCardSelected]}
-                        onPress={() => toggleCondition(cond.label)}
+                        onPress={() => toggleCondition(cond.trLabel)}
                         activeOpacity={0.7}
                       >
                         <Ionicons
@@ -944,8 +1344,13 @@ export const AuthScreen = () => {
                           size={18}
                           color={isSelected ? '#059669' : '#6B7280'}
                         />
-                        <Text style={[styles.diseaseCardText, isSelected && styles.diseaseCardTextSelected]}>
-                          {cond.label}
+                        <Text
+                          style={[
+                            styles.diseaseCardText,
+                            isSelected && styles.diseaseCardTextSelected,
+                          ]}
+                        >
+                          {t(`auth.conditions.${cond.id}`)}
                         </Text>
                         <View style={{ marginLeft: 'auto' }}>
                           <Ionicons
@@ -960,10 +1365,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={[styles.inputGroup, { marginTop: 16 }]}>
-                  <Text style={styles.inputLabel}>DİĞER VEYA ÖZEL HASSASİYETLERİN (İSTEĞE BAĞLI)</Text>
+                  <Text style={styles.inputLabel}>{t('auth.customConditionLabel')}</Text>
                   <TextInput
                     style={[styles.input, { height: 75, textAlignVertical: 'top' }]}
-                    placeholder="Örn: Fıstık alerjisi, böbrek taşı, gut hastalığı, safra kesesi problemi..."
+                    placeholder={t('auth.customConditionPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={customCondition}
                     onChangeText={setCustomCondition}
@@ -974,7 +1379,7 @@ export const AuthScreen = () => {
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 26 }}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('activity')}>
-                  <Text style={styles.backBtnText}>Geri</Text>
+                  <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.submitBtn, { flex: 2 }]}
@@ -983,7 +1388,7 @@ export const AuthScreen = () => {
                     setStep('lifestyle');
                   }}
                 >
-                  <Text style={styles.submitBtnText}>Beslenme Tercihlerine Geç →</Text>
+                  <Text style={styles.submitBtnText}>{t('auth.goToLifestyleBtn')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -996,7 +1401,7 @@ export const AuthScreen = () => {
                   setStep('lifestyle');
                 }}
               >
-                <Text style={styles.skipBtnText}>Herhangi bir rahatsızlığım yok, atla</Text>
+                <Text style={styles.skipBtnText}>{t('auth.skipHealthBtn')}</Text>
                 <Ionicons name="arrow-forward" size={14} color="#6B7280" />
               </TouchableOpacity>
             </View>
@@ -1004,16 +1409,16 @@ export const AuthScreen = () => {
 
           {step === 'lifestyle' && (
             <View>
-              <Text style={styles.stepBadge}>ADIM 6 / 6</Text>
-              <Text style={styles.wizardTitle}>Beslenme Tercihlerin</Text>
-              <Text style={styles.wizardSub}>Yapay zeka plan çıkarırken bütçeni aşmaz, sevmediğin yemekleri önermez.</Text>
+              <Text style={styles.stepBadge}>{t('auth.step6Badge')}</Text>
+              <Text style={styles.wizardTitle}>{t('auth.step6Title')}</Text>
+              <Text style={styles.wizardSub}>{t('auth.step6Sub')}</Text>
 
               <View style={{ gap: 18, marginTop: 24 }}>
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>SEVMEDİĞİN VEYA TÜKETMEDİĞİN BESİNLER</Text>
+                  <Text style={styles.inputLabel}>{t('auth.dislikedLabel')}</Text>
                   <TextInput
                     style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
-                    placeholder="Örn: Pırasa, mantar, balık, sakatat, brokoli (virgülle ayırabilirsin)"
+                    placeholder={t('auth.dislikedPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={dislikedFoods}
                     onChangeText={setDislikedFoods}
@@ -1022,10 +1427,10 @@ export const AuthScreen = () => {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>AYLIK TAHMİNİ YEMEK BÜTÇEN (TL - İSTEĞE BAĞLI)</Text>
+                  <Text style={styles.inputLabel}>{t('auth.budgetLabel')}</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Örn: 4000"
+                    placeholder={t('auth.budgetPlaceholder')}
                     placeholderTextColor="#9CA3AF"
                     value={budget}
                     onChangeText={setBudget}
@@ -1036,7 +1441,7 @@ export const AuthScreen = () => {
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 32 }}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('health')}>
-                  <Text style={styles.backBtnText}>Geri</Text>
+                  <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.submitBtn, { flex: 2 }, loading && styles.submitBtnDisabled]}
@@ -1046,13 +1451,12 @@ export const AuthScreen = () => {
                   {loading ? (
                     <ActivityIndicator color="#FFFFFF" />
                   ) : (
-                    <Text style={styles.submitBtnText}>Planımı Güvenle Hesapla 🚀</Text>
+                    <Text style={styles.submitBtnText}>{t('auth.calculatePlanBtn')}</Text>
                   )}
                 </TouchableOpacity>
               </View>
             </View>
           )}
-
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -1066,18 +1470,86 @@ export const AuthScreen = () => {
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>
-              {legalModal === 'terms' ? 'Kullanım Koşulları' : 'KVKK Aydınlatma Metni'}
+              {legalModal === 'terms' ? t('auth.modalTermsTitle') : t('auth.modalKvkkTitle')}
             </Text>
-            <TouchableOpacity
-              style={styles.modalCloseBtn}
-              onPress={() => setLegalModal(null)}
-            >
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setLegalModal(null)}>
               <Ionicons name="close" size={24} color="#374151" />
             </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
-            {legalModal === 'terms' ? (
+            {currentLang === 'en' ? (
+              legalModal === 'terms' ? (
+                <View>
+                  <Text style={styles.docHeading}>TERMS OF USE</Text>
+                  <Text style={styles.docDate}>Last Updated: September 12, 2026</Text>
+
+                  <Text style={styles.docSubHeading}>1. Parties and Purpose</Text>
+                  <Text style={styles.docParagraph}>
+                    These Terms of Use govern the relationship between DietCo ("Application") and any person who downloads, accesses, or uses the Application ("User"). By using the Application, you agree to these terms and Apple's Standard End User License Agreement (Apple Standard EULA).
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>2. Age Requirement</Text>
+                  <Text style={styles.docParagraph}>
+                    This Application is intended for individuals aged 18 and older. Individuals under 18 may only use the Application with the knowledge and consent of a parent or legal guardian.
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>3. Medical Disclaimer (Important)</Text>
+                  <Text style={styles.docParagraph}>
+                    • <Text style={{ fontWeight: '700' }}>Not Medical Advice:</Text> DietCo is an AI-powered nutrition and lifestyle coaching software. No content, recommendation, calorie/macro calculation, or meal plan constitutes medical diagnosis, treatment, or professional medical/dietitian advice.
+                  </Text>
+                  <Text style={styles.docParagraph}>
+                    • <Text style={{ fontWeight: '700' }}>No Weight-Loss Guarantee:</Text> Calorie tracking, AI insights, and meal suggestions are provided strictly for general wellness guidance. DietCo does not guarantee specific weight loss, weight gain, or physical outcomes.
+                  </Text>
+                  <Text style={styles.docParagraph}>
+                    • <Text style={{ fontWeight: '700' }}>Health Conditions:</Text> Users with chronic conditions (such as diabetes or hypertension), eating disorders, or who are pregnant/nursing must consult a qualified physician before following any suggestions.
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>4. AI Accuracy and Limitations</Text>
+                  <Text style={styles.docParagraph}>
+                    Responses, food analyses, and photo estimations are generated by artificial intelligence algorithms and may occasionally contain inaccuracies. Calorie and macro values are estimates for informational purposes only.
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>5. Subscriptions and In-App Purchases</Text>
+                  <Text style={styles.docParagraph}>
+                    • Paid subscriptions are billed through your App Store account and automatically renew unless canceled at least 24 hours before the end of the current billing period.
+                  </Text>
+                  <Text style={styles.docParagraph}>
+                    • You may manage or cancel your subscription anytime via iOS Device Settings &gt; Apple ID &gt; Subscriptions.
+                  </Text>
+                </View>
+              ) : (
+                <View>
+                  <Text style={styles.docHeading}>PRIVACY & DATA PROTECTION POLICY</Text>
+
+                  <Text style={styles.docSubHeading}>1. Data Controller</Text>
+                  <Text style={styles.docParagraph}>
+                    Your personal data is processed by DietCo as the data controller within the scope described below.
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>2. Personal Data Processed</Text>
+                  <Text style={styles.docParagraph}>
+                    • <Text style={{ fontWeight: '700' }}>Identity & Contact Data:</Text> Name, email address.
+                  </Text>
+                  <Text style={styles.docParagraph}>
+                    • <Text style={{ fontWeight: '700' }}>Health & Physical Metrics:</Text> Height, weight, age, biological sex, target weight, activity level, food allergies/conditions, and logged meals.
+                  </Text>
+                  <Text style={styles.docParagraph}>
+                    • <Text style={{ fontWeight: '700' }}>Usage Data:</Text> AI coaching messages, nutrition logs, and device identifiers.
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>3. Purpose of Processing</Text>
+                  <Text style={styles.docParagraph}>
+                    Your physical and dietary data is processed solely with your explicit consent to provide personalized calorie targets, meal plans, and AI coaching feedback. Your data is never sold to third parties for marketing purposes.
+                  </Text>
+
+                  <Text style={styles.docSubHeading}>4. Data Deletion & User Rights</Text>
+                  <Text style={styles.docParagraph}>
+                    You can permanently delete all personal and health records stored on our servers at any time using the "Delete My Account" option inside the Application or by contacting support.
+                  </Text>
+                </View>
+              )
+            ) : legalModal === 'terms' ? (
               <View>
                 <Text style={styles.docHeading}>KULLANIM KOŞULLARI (TERMS OF USE)</Text>
                 <Text style={styles.docDate}>Son Güncelleme Tarihi: 12 Eylül 2026</Text>
@@ -1089,7 +1561,7 @@ export const AuthScreen = () => {
 
                 <Text style={styles.docSubHeading}>2. Yaş Sınırı</Text>
                 <Text style={styles.docParagraph}>
-                  Bu Uygulama 18 yaş ve üzerindeki bireyler için tasarlanmıştır. 18 yaşından küçük bireyler Uygulama’yı yalnızca ebeveyn veya yasal vasilerinin bilgisi ve onayı dahilinde kullanabilirler.
+                  Bu Uygulama 18 yaş ve üzerindeki bireyler için tasarlanmıştır. 18 yaşından küçük bireyler yalnızca ebeveyn veya yasal vasilerinin bilgisi ve onayı dahilinde kullanabilirler.
                 </Text>
 
                 <Text style={styles.docSubHeading}>3. Tıbbi Uyarı ve Sağlık Sorumluluk Reddi (Önemli)</Text>
@@ -1097,34 +1569,23 @@ export const AuthScreen = () => {
                   • <Text style={{ fontWeight: '700' }}>Tıbbi Tavsiye Niteliği Taşımaz:</Text> DietCo, yapay zeka tabanlı bir diyet ve yaşam koçluğu yazılımıdır. Uygulama kapsamında sunulan hiçbir içerik, öneri, kalori/makro hesabı veya beslenme planı tıbbi teşhis, tedavi veya profesyonel diyetisyen/hekim tavsiyesi yerine geçmez.
                 </Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Kilo Verme Garantisi Yoktur:</Text> Uygulama tarafından sunulan kalori takibi, yapay zeka analizleri ve beslenme önerileri yalnızca sağlıklı yaşam rehberliği amaçlıdır. DietCo, Kullanıcı'ya kesin bir kilo verme, kilo alma veya belirli bir fiziksel sonuca ulaşma garantisi vaat etmez. Elde edilecek sonuçlar bireyin metabolizmasına, biyolojik yapısına ve önerilere uyumuna göre farklılık gösterir.
+                  • <Text style={{ fontWeight: '700' }}>Kilo Verme Garantisi Yoktur:</Text> Uygulama tarafından sunulan kalori takibi, yapay zeka analizleri ve beslenme önerileri yalnızca sağlıklı yaşam rehberliği amaçlıdır. DietCo, Kullanıcı'ya kesin bir kilo verme, kilo alma veya belirli bir fiziksel sonuca ulaşma garantisi vaat etmez.
                 </Text>
                 <Text style={styles.docParagraph}>
                   • <Text style={{ fontWeight: '700' }}>Sağlık Durumu:</Text> Kronik hastalığı (diyabet, tansiyon vb.), yeme bozukluğu olan veya hamile/emziren kullanıcıların Uygulama’daki önerileri uygulamadan önce mutlaka uzman bir hekime danışması gerekmektedir.
                 </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Sorumluluk Sınırı:</Text> Uygulama’daki yapay zeka önerilerinin uygulanması sonucu doğabilecek doğrudan veya dolaylı sağlık sorunlarından DietCo sorumlu tutulamaz.
-                </Text>
 
                 <Text style={styles.docSubHeading}>4. Yapay Zeka (AI) Yanılma Payı ve Veri Hassasiyeti</Text>
                 <Text style={styles.docParagraph}>
-                  Uygulama içerisindeki yanıtlar, besin analizleri ve görsel tanıma özellikleri yapay zeka algoritmaları tarafından üretilmektedir. Yapay zeka sistemleri doğası gereği hatalı, eksik veya güncel olmayan bilgi ("hallucination") üretebilir. Sunulan kalori, porsiyon ve besin değerleri yalnızca tahmini bilgilendirme amaçlıdır; verilerin nihai doğruluğunun kontrolü Kullanıcı'ya aittir.
+                  Uygulama içerisindeki yanıtlar, besin analizleri ve görsel tanıma özellikleri yapay zeka algoritmaları tarafından üretilmektedir. Sunulan kalori, porsiyon ve besin değerleri yalnızca tahmini bilgilendirme amaçlıdır.
                 </Text>
 
                 <Text style={styles.docSubHeading}>5. Abonelikler, İçi Satın Almalar ve İptal Koşulları</Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Ödeme ve Yenileme:</Text> Ücretli abonelikler App Store hesabınız üzerinden tahsil edilir. Abonelikler, cari dönemin bitiminden en az 24 saat önce iptal edilmediği sürece otomatik olarak yenilenir.
+                  • <Text style={{ fontWeight: '700' }}>Ödeme ve Yenileme:</Text> Ücretli abonelikler App Store hesabınız üzerinden tahsil edilir ve cari dönemin bitiminden en az 24 saat önce iptal edilmediği sürece otomatik olarak yenilenir.
                 </Text>
                 <Text style={styles.docParagraph}>
                   • <Text style={{ fontWeight: '700' }}>Abonelik İptali:</Text> Aboneliğinizi dilediğiniz zaman iOS Cihaz Ayarları &gt; Apple ID &gt; Abonelikler adımlarını izleyerek iptal edebilirsiniz.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>İade Politikası:</Text> İade işlemleri tamamen Apple App Store politikalarına tabidir.
-                </Text>
-
-                <Text style={styles.docSubHeading}>6. Fikri Mülkiyet</Text>
-                <Text style={styles.docParagraph}>
-                  Uygulama içindeki tüm yazılım, algoritma, tasarım, logo ve içerik hakları DietCo'ya aittir. İzinsiz kopyalanamaz veya tersine mühendislik işlemlerine tabi tutulamaz.
                 </Text>
               </View>
             ) : (
@@ -1138,43 +1599,20 @@ export const AuthScreen = () => {
 
                 <Text style={styles.docSubHeading}>2. İşlenen Kişisel Verileriniz</Text>
                 <Text style={styles.docParagraph}>
-                  Uygulama’yı kullanımınız sırasında aşağıdaki verileriniz işlenmektedir:
-                </Text>
-                <Text style={styles.docParagraph}>
                   • <Text style={{ fontWeight: '700' }}>Kimlik ve İletişim Verileri:</Text> Ad, e-posta adresi.
                 </Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Sağlık ve Fiziksel Veriler (Özel Niteliğe Sahip Veriler):</Text> Boy, kilo, yaş, cinsiyet, hedef kilo, günlük aktivite düzeyi, gıda alerjileri ve tüketilen besin bilgileri.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Kullanım ve İşlem Verileri:</Text> Yapay zeka ile yapılan mesajlaşmalar, otomatik profilleme verileri, uygulama içi etkileşimler ve cihaz tanımlayıcıları.
+                  • <Text style={{ fontWeight: '700' }}>Sağlık ve Fiziksel Veriler:</Text> Boy, kilo, yaş, cinsiyet, hedef kilo, günlük aktivite düzeyi, gıda alerjileri ve tüketilen besin bilgileri.
                 </Text>
 
                 <Text style={styles.docSubHeading}>3. Verilerin İşlenme Amacı ve Hukuki Sebebi</Text>
                 <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Özel Nitelikli Sağlık Verileri:</Text> Kilo, boy ve beslenme verileriniz yalnızca size kişiselleştirilmiş kalori ve besin analizi sunulabilmesi amacıyla açık rızanıza dayanarak işlenir.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Otomatik Profilleme:</Text> Verileriniz yapay zeka algoritmaları tarafından yalnızca kişiselleştirilmiş diyet tavsiyeleri oluşturmak amacıyla otomatik olarak işlenir.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Genel Veriler:</Text> Abonelik süreçlerinin yürütülmesi, teknik destek sağlanması ve uygulama performansının artırılması amacıyla işlenir.
+                  Kilo, boy ve beslenme verileriniz yalnızca size kişiselleştirilmiş kalori ve besin analizi sunulabilmesi amacıyla açık rızanıza dayanarak işlenir. Verileriniz üçüncü kişilere pazarlama amacıyla kesinlikle satılmaz.
                 </Text>
 
-                <Text style={styles.docSubHeading}>4. Verilerin Aktarılması ve Yurt Dışı Transferi</Text>
+                <Text style={styles.docSubHeading}>4. Veri Silme, Hesap Kapatma ve KVKK Hakları</Text>
                 <Text style={styles.docParagraph}>
-                  Kişisel verileriniz; hizmetin sunulabilmesi için gerekli olan sunucu/bulut altyapı sağlayıcılarına ve ödeme süreçleri için Apple App Store'a aktarılabilir.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Yurt Dışına Veri Aktarımı:</Text> Yapay zeka analizlerinin (metin ve görsel işleme) gerçekleştirilebilmesi amacıyla anonimleştirilmiş veya takma adlı (pseudonymized) sağlık ve kullanım verileriniz, yurt dışında bulunan güvenli yapay zeka API sağlayıcılarının sunucularına aktarılmaktadır. Verileriniz üçüncü kişilere pazarlama amacıyla kesinlikle satılmaz.
-                </Text>
-
-                <Text style={styles.docSubHeading}>5. Veri Silme, Hesap Kapatma ve KVKK Hakları</Text>
-                <Text style={styles.docParagraph}>
-                  KVKK’nın 11. maddesi uyarınca verilerinizin işlenip işlenmediğini öğrenme, otomatik sistemlerle analiz edilmesine itiraz etme ve silinmesini talep etme hakkınız mevcuttur.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  Kullanıcılar, Uygulama içerisindeki "Hesabımı Sil" butonunu kullanarak veya destek e-posta adresimiz üzerinden talepte bulunarak sistemde kayıtlı tüm kişisel ve sağlık verilerinin sunuculardan kalıcı olarak silinmesini sağlayabilirler.
+                  Kullanıcılar, Uygulama içerisindeki "Hesabımı Sil" butonunu kullanarak sistemde kayıtlı tüm kişisel ve sağlık verilerinin sunuculardan kalıcı olarak silinmesini sağlayabilirler.
                 </Text>
               </View>
             )}
@@ -1184,17 +1622,18 @@ export const AuthScreen = () => {
             <TouchableOpacity
               style={styles.modalAcceptBtn}
               onPress={() => {
-                try { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); } catch (_) {}
+                try {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                } catch (_) {}
                 setAgreedTerms(true);
                 setLegalModal(null);
               }}
             >
-              <Text style={styles.modalAcceptBtnText}>Okudum, Kabul Ediyorum</Text>
+              <Text style={styles.modalAcceptBtnText}>{t('auth.modalAcceptBtn')}</Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
       </Modal>
-
     </SafeAreaView>
   );
 };
@@ -1202,6 +1641,29 @@ export const AuthScreen = () => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAF8' },
   scrollContent: { paddingHorizontal: 24, paddingVertical: 20, justifyContent: 'center', flexGrow: 1 },
+  langRow: { alignItems: 'flex-end', marginBottom: 8 },
+  langSwitch: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 999,
+    padding: 3,
+    gap: 2,
+  },
+  langChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  langChipActive: { backgroundColor: '#D1FAE5' },
+  langFlag: { fontSize: 12 },
+  langCode: { fontSize: 11.5, fontWeight: '700', color: '#6B7280' },
+  langCodeActive: { color: '#047857' },
+
   header: { alignItems: 'center', marginBottom: 24 },
   iconCircle: { width: 90, height: 90, borderRadius: 36, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center', marginBottom: 12, overflow: 'hidden' },
   logoImage: { width: 80, height: 80 },
@@ -1240,7 +1702,6 @@ const styles = StyleSheet.create({
   goalTitleActive: { color: '#059669' },
   goalDesc: { fontSize: 12, color: '#6B7280', marginTop: 2 },
 
-  /* 🚻 Cinsiyet Kart Stilleri */
   genderCard: {
     flex: 1,
     flexDirection: 'row',
@@ -1317,8 +1778,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     flex: 1,
   },
-  
-  /* 🩺 2 Sütunlu Ayrı Ayrı Hastalık Izgarası */
+
   diseaseGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

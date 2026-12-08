@@ -19,7 +19,6 @@ import { HomeScreen } from '../screens/HomeScreen';
 import { PlanScreen } from '../screens/PlanScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { ProgressScreen } from '../screens/ProgressScreen';
-import { SupplementScreen } from '../screens/SupplementScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { usePageTransition } from '../context/PageTransitionContext';
 import i18n from '../i18n';
@@ -29,7 +28,6 @@ const TAB_TR = {
     Home: 'Ana Sayfa',
     Plan: 'Plan',
     Chat: 'AI Koç',
-    Supplement: 'Takviye',
     Progress: 'Gelişim',
     Profile: 'Profil',
   },
@@ -40,7 +38,6 @@ const TAB_EN = {
     Home: 'Home',
     Plan: 'Plan',
     Chat: 'AI Coach',
-    Supplement: 'Supplements',
     Progress: 'Progress',
     Profile: 'Profile',
   },
@@ -62,7 +59,6 @@ const TAB_CONFIG: Record<string, { labelKey: string; fallbackLabel: string; icon
   Home: { labelKey: 'tabs.Home', fallbackLabel: 'Ana Sayfa', icon: 'home', iconOutline: 'home-outline' },
   Plan: { labelKey: 'tabs.Plan', fallbackLabel: 'Plan', icon: 'calendar', iconOutline: 'calendar-outline' },
   Chat: { labelKey: 'tabs.Chat', fallbackLabel: 'AI Koç', icon: 'chatbubbles', iconOutline: 'chatbubbles-outline' },
-  Supplement: { labelKey: 'tabs.Supplement', fallbackLabel: 'Takviye', icon: 'nutrition', iconOutline: 'nutrition-outline' },
   Progress: { labelKey: 'tabs.Progress', fallbackLabel: 'Gelişim', icon: 'stats-chart', iconOutline: 'stats-chart-outline' },
   Profile: { labelKey: 'tabs.Profile', fallbackLabel: 'Profil', icon: 'person', iconOutline: 'person-outline' },
 };
@@ -192,7 +188,6 @@ export const TabNavigator = () => {
       <Tab.Screen name="Home" component={HomeScreen} />
       <Tab.Screen name="Plan" component={PlanScreen} />
       <Tab.Screen name="Chat" component={ChatScreen} />
-      <Tab.Screen name="Supplement" component={SupplementScreen} />
       <Tab.Screen name="Progress" component={ProgressScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
