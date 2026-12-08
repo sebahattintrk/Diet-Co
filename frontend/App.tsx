@@ -1,21 +1,142 @@
-import React, { useEffect } from 'react';
-import { View, StatusBar, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  View,
+  Text,
+  StatusBar,
+  StyleSheet,
+  Platform,
+  Animated,
+  Easing,
+  Dimensions,
+} from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LinearGradient } from 'expo-linear-gradient';
 import Purchases, { LOG_LEVEL } from 'react-native-purchases';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { useUserStore } from './src/store/userStore';
+import DietCoLogo from './src/components/DietCoLogo';
+import { PageTransitionProvider } from './src/context/PageTransitionContext';
+import PageTransitionOverlay from './src/components/PageTransitionOverlay';
 
 const queryClient = new QueryClient();
+const { width: WINDOW_WIDTH, height: WINDOW_HEIGHT } = Dimensions.get('window');
 
 const REVENUECAT_KEYS = {
   apple: 'appl_arLqcBjRTENWqXqcRVbxTSRAsQb',
   google: 'goog_xxxxxxxxxxxxxxxxxxxxxxxxx',
 };
 
+const SPLASH_DURATION_MS = 1200;
+
+function IntroSplashOverlay({ onFinish }: { onFinish: () => void }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const logoScale = useRef(new Animated.Value(0.88)).current;
+  const textTranslateY = useRef(new Animated.Value(10)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.spring(logoScale, {
+        toValue: 1,
+        speed: 20,
+        bounciness: 6,
+        useNativeDriver: true,
+      }),
+      Animated.timing(textTranslateY, {
+        toValue: 0,
+        duration: 320,
+        delay: 80,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    const exitTimer = setTimeout(() => {
+      Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 0,
+          duration: 240,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(logoScale, {
+          toValue: 1.05,
+          duration: 240,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) {
+          onFinish();
+        }
+      });
+    }, SPLASH_DURATION_MS);
+
+    return () => clearTimeout(exitTimer);
+  }, [onFinish, opacity, logoScale, textTranslateY]);
+
+  return (
+    <Animated.View
+      pointerEvents="auto"
+      style={[
+        styles.splashOverlay,
+        {
+          width: WINDOW_WIDTH,
+          height: WINDOW_HEIGHT,
+          opacity,
+        },
+      ]}
+    >
+      <LinearGradient
+        colors={['#F6FAF8', '#FFFFFF', '#ECFDF5']}
+        locations={[0, 0.52, 1]}
+        style={styles.fullScreenGradient}
+      />
+
+      <Animated.View
+        style={[
+          styles.splashCenter,
+          {
+            transform: [{ scale: logoScale }],
+          },
+        ]}
+      >
+        <LinearGradient
+          colors={['#A7F3D0', '#FFFFFF', '#10B981']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.splashRing}
+        >
+          <View style={styles.splashInner}>
+            <DietCoLogo size={76} width={76} height={76} />
+          </View>
+        </LinearGradient>
+
+        <Animated.Text
+          style={[
+            styles.splashBrandText,
+            {
+              transform: [{ translateY: textTranslateY }],
+            },
+          ]}
+        >
+          DietCo
+        </Animated.Text>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 export default function App() {
   const hydrate = useUserStore((state) => state.hydrate);
   const user = useUserStore((state) => state.user);
+  const [showSplash, setShowSplash] = useState(true);
 
   useEffect(() => {
     const initPurchases = async () => {
@@ -52,9 +173,13 @@ export default function App() {
     <SafeAreaProvider style={styles.container}>
       <QueryClientProvider client={queryClient}>
         <StatusBar barStyle="dark-content" backgroundColor="#F8FAF8" />
-        <View style={styles.container}>
-          <RootNavigator />
-        </View>
+        <PageTransitionProvider>
+          <View style={styles.container}>
+            <RootNavigator />
+          </View>
+          <PageTransitionOverlay />
+        </PageTransitionProvider>
+        {showSplash && <IntroSplashOverlay onFinish={() => setShowSplash(false)} />}
       </QueryClientProvider>
     </SafeAreaProvider>
   );
@@ -63,6 +188,61 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     backgroundColor: '#F8FAF8',
+  },
+  splashOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 9999,
+    elevation: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F6FAF8',
+  },
+  fullScreenGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+  },
+  splashCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashRing: {
+    width: 116,
+    height: 116,
+    borderRadius: 58,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.24,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  splashInner: {
+    width: 104,
+    height: 104,
+    borderRadius: 52,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  splashBrandText: {
+    marginTop: 18,
+    fontSize: 32,
+    fontWeight: '900',
+    color: '#0B172A',
+    letterSpacing: -0.8,
   },
 });

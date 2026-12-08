@@ -32,14 +32,37 @@ import { useUserStore } from '@/store/userStore';
 import { useChat, type ChatMessage } from '@/api/queries';
 import { PaywallModal } from '@/components/PaywallModal';
 import { api } from '@/api/client';
+import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 
 const { width, height } = Dimensions.get('window');
+
+interface MacroItemData {
+  food_name: string;
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fats_g: number;
+}
+
+interface MacroSummaryData {
+  items: MacroItemData[];
+  total: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fats_g: number;
+  };
+}
+
+type ExtendedChatMessage = ChatMessage & {
+  macroSummary?: MacroSummaryData | null;
+};
 
 interface ChatSession {
   id: string;
   title: string;
   createdAt: number;
-  messages: ChatMessage[];
+  messages: ExtendedChatMessage[];
 }
 
 const GOAL_SUGGESTIONS: Record<string, string[]> = {
@@ -292,6 +315,29 @@ export function ChatScreen() {
   const chat = useChat(userId);
   const queryClient = useQueryClient();
 
+  const [currentLang, setCurrentLang] = useState<AppLanguage>(
+    i18n.language?.startsWith('en') ? 'en' : 'tr'
+  );
+
+  useEffect(() => {
+    const onLangChanged = (lng: string) => {
+      setCurrentLang(lng?.startsWith('en') ? 'en' : 'tr');
+    };
+    i18n.on('languageChanged', onLangChanged);
+    return () => {
+      i18n.off('languageChanged', onLangChanged);
+    };
+  }, []);
+
+  const handleToggleLanguage = async (lang: AppLanguage) => {
+    if (lang === currentLang) return;
+    try {
+      Haptics?.selectionAsync?.();
+    } catch (_) {}
+    setCurrentLang(lang);
+    await changeAppLanguage(lang);
+  };
+
   const isPro = !!user?.is_premium;
 
   const SESSIONS_STORAGE_KEY = `@fitintel_chat_sessions_${userId}`;
@@ -426,7 +472,7 @@ export function ChatScreen() {
       Haptics?.impactAsync?.(Haptics.ImpactFeedbackStyle.Medium);
     } catch (_) { }
 
-    const userMsg: ChatMessage = { role: 'user', content };
+    const userMsg: ExtendedChatMessage = { role: 'user', content };
     const currentMsgs = currentSession ? currentSession.messages : [];
     const newMessages = [...currentMsgs, userMsg];
 
@@ -445,11 +491,19 @@ export function ChatScreen() {
     setIsSending(true);
 
     try {
-      const response = await api.post('/api/chat', {
-        message: content,
-        userId,
-        history: currentMsgs.slice(-4),
-      }, { timeout: 35000 });
+      const response = await api.post(
+        '/api/chat',
+        {
+          message: content,
+          userId,
+          history: currentMsgs.slice(-4),
+          language: currentLang,
+        },
+        {
+          headers: { 'Accept-Language': currentLang },
+          timeout: 35000,
+        }
+      );
       const res = response.data;
 
       try {
@@ -474,7 +528,37 @@ export function ChatScreen() {
 
       const replyContent =
         res?.reply || 'Mesajını aldım ama şu an cevap oluşturamadım. Lütfen tekrar dener misin?';
-      const withAssistant = [...newMessages, { role: 'assistant', content: replyContent } as ChatMessage];
+
+      const computedMacroSummary: MacroSummaryData | null = res?.macroSummary
+        ? res.macroSummary
+        : res?.loggedItem
+        ? {
+            items: [
+              {
+                food_name: res.loggedItem.food_name || 'Öğün',
+                calories: Number(res.loggedItem.calories || 0),
+                protein_g: Number(res.loggedItem.protein_g || 0),
+                carbs_g: Number(res.loggedItem.carbs_g || 0),
+                fats_g: Number(res.loggedItem.fats_g || 0),
+              },
+            ],
+            total: {
+              calories: Number(res.loggedItem.calories || 0),
+              protein_g: Number(res.loggedItem.protein_g || 0),
+              carbs_g: Number(res.loggedItem.carbs_g || 0),
+              fats_g: Number(res.loggedItem.fats_g || 0),
+            },
+          }
+        : null;
+
+      const withAssistant: ExtendedChatMessage[] = [
+        ...newMessages,
+        {
+          role: 'assistant',
+          content: replyContent,
+          macroSummary: computedMacroSummary,
+        },
+      ];
 
       const finalizedSessions = updatedSessions.map((s) =>
         s.id === activeSessionId ? { ...s, messages: withAssistant } : s
@@ -507,7 +591,10 @@ export function ChatScreen() {
       console.log('🔴 Chat Bağlantı Hatası:', err?.message);
 
       const errorReply = `Bağlantı sorunu yüzünden mesajın ulaşmadı, bu yüzden hiçbir şey kaydedilmedi. Bağlantını kontrol edip tekrar dener misin, ${firstName}?`;
-      const withError = [...newMessages, { role: 'assistant', content: errorReply } as ChatMessage];
+      const withError: ExtendedChatMessage[] = [
+        ...newMessages,
+        { role: 'assistant', content: errorReply },
+      ];
       saveSessionsToStorage(
         updatedSessions.map((s) => (s.id === activeSessionId ? { ...s, messages: withError } : s))
       );
@@ -551,8 +638,7 @@ export function ChatScreen() {
               </View>
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {/* PRO Olmayan Kullanıcılar İçin Header Butonu */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               {!isPro && (
                 <TouchableOpacity
                   onPress={() => setPaywallVisible(true)}
@@ -563,6 +649,28 @@ export function ChatScreen() {
                   <Text style={styles.headerProCtaText}>PRO'ya Geç</Text>
                 </TouchableOpacity>
               )}
+
+              <View style={styles.langPill}>
+                {(
+                  [
+                    { code: 'tr', label: 'TR' },
+                    { code: 'en', label: 'EN' },
+                  ] as const
+                ).map((item) => {
+                  const active = currentLang === item.code;
+                  return (
+                    <Pressable
+                      key={item.code}
+                      onPress={() => handleToggleLanguage(item.code)}
+                      style={[styles.langBtn, active && styles.langBtnActive]}
+                    >
+                      <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
               <Pressable
                 onPress={startNewChat}
@@ -671,7 +779,12 @@ export function ChatScreen() {
                 keyboardShouldPersistTaps="handled"
               >
                 {messages.map((m, i) => (
-                  <AnimatedMessageBubble key={`${i}-${m.role}`} role={m.role} content={m.content} />
+                  <AnimatedMessageBubble
+                    key={`${i}-${m.role}`}
+                    role={m.role}
+                    content={m.content}
+                    macroSummary={m.macroSummary}
+                  />
                 ))}
 
                 {isCoachThinking && (
@@ -791,7 +904,92 @@ export function ChatScreen() {
   );
 }
 
-function AnimatedMessageBubble({ role, content }: { role: 'user' | 'assistant'; content: string }) {
+function MacroNutritionCard({ summary }: { summary: MacroSummaryData }) {
+  const { items = [], total } = summary;
+  if (!total) return null;
+
+  return (
+    <View style={styles.macroCardContainer}>
+      <View style={styles.macroCardTopRow}>
+        <View style={styles.macroCardBadge}>
+          <Ionicons name="nutrition" size={12} color="#059669" />
+          <Text style={styles.macroCardBadgeText}>BESİN ÖZETİ</Text>
+        </View>
+        <Text style={styles.macroSavedPill}>✓ Kaydedildi</Text>
+      </View>
+
+      {/* 4'lü Makro Grid */}
+      <View style={styles.macroGridRow}>
+        <View style={[styles.macroBox, styles.macroBoxCal]}>
+          <Text style={styles.macroBoxLabel}>KALORİ</Text>
+          <Text style={[styles.macroBoxValue, { color: '#047857' }]}>
+            {Math.round(total.calories)}
+          </Text>
+          <Text style={styles.macroBoxUnit}>kcal</Text>
+        </View>
+
+        <View style={[styles.macroBox, styles.macroBoxPro]}>
+          <Text style={styles.macroBoxLabel}>PROTEİN</Text>
+          <Text style={[styles.macroBoxValue, { color: '#0369A1' }]}>
+            {Number(total.protein_g || 0).toFixed(1)}
+          </Text>
+          <Text style={styles.macroBoxUnit}>gram</Text>
+        </View>
+
+        <View style={[styles.macroBox, styles.macroBoxCarb]}>
+          <Text style={styles.macroBoxLabel}>KARB</Text>
+          <Text style={[styles.macroBoxValue, { color: '#B45309' }]}>
+            {Number(total.carbs_g || 0).toFixed(1)}
+          </Text>
+          <Text style={styles.macroBoxUnit}>gram</Text>
+        </View>
+
+        <View style={[styles.macroBox, styles.macroBoxFat]}>
+          <Text style={styles.macroBoxLabel}>YAĞ</Text>
+          <Text style={[styles.macroBoxValue, { color: '#BE123C' }]}>
+            {Number(total.fats_g || 0).toFixed(1)}
+          </Text>
+          <Text style={styles.macroBoxUnit}>gram</Text>
+        </View>
+      </View>
+
+      {/* Besin Kalemleri Dökümü */}
+      {items.length > 0 && (
+        <View style={styles.macroItemsList}>
+          {items.map((item, idx) => (
+            <View
+              key={`${item.food_name}-${idx}`}
+              style={[
+                styles.macroItemRow,
+                idx === items.length - 1 && { borderBottomWidth: 0, paddingBottom: 0 },
+              ]}
+            >
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={styles.macroItemName} numberOfLines={1}>
+                  {item.food_name}
+                </Text>
+                <Text style={styles.macroItemSub}>
+                  P: {Number(item.protein_g || 0).toFixed(1)}g · K: {Number(item.carbs_g || 0).toFixed(1)}g · Y: {Number(item.fats_g || 0).toFixed(1)}g
+                </Text>
+              </View>
+              <Text style={styles.macroItemKcal}>{Math.round(item.calories || 0)} kcal</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function AnimatedMessageBubble({
+  role,
+  content,
+  macroSummary,
+}: {
+  role: 'user' | 'assistant';
+  content: string;
+  macroSummary?: MacroSummaryData | null;
+}) {
   const isUser = role === 'user';
 
   const slideAnim = useRef(new Animated.Value(isUser ? 14 : 18)).current;
@@ -885,6 +1083,8 @@ function AnimatedMessageBubble({ role, content }: { role: 'user' | 'assistant'; 
             );
           })}
         </View>
+
+        {macroSummary && <MacroNutritionCard summary={macroSummary} />}
       </View>
     </Animated.View>
   );
@@ -996,6 +1196,33 @@ const styles = StyleSheet.create({
   },
   headerProCtaText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800', letterSpacing: 0.3 },
 
+  langPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  langBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  langBtnActive: {
+    backgroundColor: '#ECFDF5',
+  },
+  langBtnText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  langBtnTextActive: {
+    color: '#059669',
+    fontWeight: '900',
+  },
+
   newChatGlassBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1042,6 +1269,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   upgradeBannerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  upgradeTextContainer: { flex: 1 },
   upgradeSparkleIcon: {
     width: 30,
     height: 30,
@@ -1143,11 +1371,11 @@ const styles = StyleSheet.create({
     shadowRadius: 7,
   },
   userBubbleText: { color: '#FFFFFF', fontSize: 15, lineHeight: 22, fontWeight: '500' },
-  assistantCardWrapper: { marginVertical: 6, maxWidth: '90%' },
+  assistantCardWrapper: { marginVertical: 6, maxWidth: '92%' },
   assistantCard: {
     backgroundColor: 'rgba(255, 255, 255, 0.94)',
     paddingVertical: 14,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     borderRadius: 24,
     borderTopLeftRadius: 6,
     borderWidth: 1.5,
@@ -1162,11 +1390,123 @@ const styles = StyleSheet.create({
   assistantHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8, marginTop: 4 },
   assistantIconGlow: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
   assistantBadgeText: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 0.8 },
-  assistantBodyText: { fontSize: 15, color: '#1E293B', lineHeight: 23, flex: 1 },
+  assistantBodyText: { fontSize: 14.5, color: '#1E293B', lineHeight: 22, flex: 1 },
   bulletRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingLeft: 4 },
   bulletSymbol: { fontSize: 16, color: '#059669', lineHeight: 22 },
   boldText: { fontWeight: '800', color: '#0F172A' },
   highlightText: { fontWeight: '800', color: '#059669' },
+
+  macroCardContainer: {
+    marginTop: 12,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  macroCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 9,
+  },
+  macroCardBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  macroCardBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#059669',
+    letterSpacing: 0.7,
+  },
+  macroSavedPill: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#047857',
+    backgroundColor: '#D1FAE5',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  macroGridRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  macroBox: {
+    flex: 1,
+    borderRadius: 11,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  macroBoxCal: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  macroBoxPro: {
+    backgroundColor: '#F0F9FF',
+    borderColor: '#BAE6FD',
+  },
+  macroBoxCarb: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  macroBoxFat: {
+    backgroundColor: '#FFF1F2',
+    borderColor: '#FECDD3',
+  },
+  macroBoxLabel: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.4,
+  },
+  macroBoxValue: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  macroBoxUnit: {
+    fontSize: 9,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: 1,
+  },
+  macroItemsList: {
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    gap: 6,
+  },
+  macroItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  macroItemName: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  macroItemSub: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: 1,
+  },
+  macroItemKcal: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#059669',
+  },
+
   loadingRow: { flexDirection: 'row', marginVertical: 8 },
   loadingGlassBox: {
     flexDirection: 'row',

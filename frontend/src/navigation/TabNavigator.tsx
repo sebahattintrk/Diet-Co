@@ -13,6 +13,7 @@ import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/b
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { useTranslation } from 'react-i18next';
 
 import { HomeScreen } from '../screens/HomeScreen';
 import { PlanScreen } from '../screens/PlanScreen';
@@ -20,6 +21,35 @@ import { ChatScreen } from '../screens/ChatScreen';
 import { ProgressScreen } from '../screens/ProgressScreen';
 import { SupplementScreen } from '../screens/SupplementScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { usePageTransition } from '../context/PageTransitionContext';
+import i18n from '../i18n';
+
+const TAB_TR = {
+  tabs: {
+    Home: 'Ana Sayfa',
+    Plan: 'Plan',
+    Chat: 'AI Koç',
+    Supplement: 'Takviye',
+    Progress: 'Gelişim',
+    Profile: 'Profil',
+  },
+};
+
+const TAB_EN = {
+  tabs: {
+    Home: 'Home',
+    Plan: 'Plan',
+    Chat: 'AI Coach',
+    Supplement: 'Supplements',
+    Progress: 'Progress',
+    Profile: 'Profile',
+  },
+};
+
+try {
+  i18n.addResourceBundle('tr', 'translation', TAB_TR, true, true);
+  i18n.addResourceBundle('en', 'translation', TAB_EN, true, true);
+} catch (_) { }
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const Tab = createBottomTabNavigator();
@@ -28,17 +58,20 @@ const HORIZONTAL_MARGIN = 10;
 const DOCK_WIDTH = SCREEN_WIDTH - HORIZONTAL_MARGIN * 2;
 const DOCK_PADDING = 3;
 
-const TAB_CONFIG: Record<string, { label: string; icon: any; iconOutline: any }> = {
-  Home: { label: 'Ana Sayfa', icon: 'home', iconOutline: 'home-outline' },
-  Plan: { label: 'Plan', icon: 'calendar', iconOutline: 'calendar-outline' },
-  Chat: { label: 'AI Koç', icon: 'chatbubbles', iconOutline: 'chatbubbles-outline' },
-  Supplement: { label: 'Takviye', icon: 'nutrition', iconOutline: 'nutrition-outline' },
-  Progress: { label: 'Gelişim', icon: 'stats-chart', iconOutline: 'stats-chart-outline' },
-  Profile: { label: 'Profil', icon: 'person', iconOutline: 'person-outline' },
+const TAB_CONFIG: Record<string, { labelKey: string; fallbackLabel: string; icon: any; iconOutline: any }> = {
+  Home: { labelKey: 'tabs.Home', fallbackLabel: 'Ana Sayfa', icon: 'home', iconOutline: 'home-outline' },
+  Plan: { labelKey: 'tabs.Plan', fallbackLabel: 'Plan', icon: 'calendar', iconOutline: 'calendar-outline' },
+  Chat: { labelKey: 'tabs.Chat', fallbackLabel: 'AI Koç', icon: 'chatbubbles', iconOutline: 'chatbubbles-outline' },
+  Supplement: { labelKey: 'tabs.Supplement', fallbackLabel: 'Takviye', icon: 'nutrition', iconOutline: 'nutrition-outline' },
+  Progress: { labelKey: 'tabs.Progress', fallbackLabel: 'Gelişim', icon: 'stats-chart', iconOutline: 'stats-chart-outline' },
+  Profile: { labelKey: 'tabs.Profile', fallbackLabel: 'Profil', icon: 'person', iconOutline: 'person-outline' },
 };
 
 function AnimatedFloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { t } = useTranslation();
+  const { triggerTransition, isTransitioning } = usePageTransition();
+
   const routesCount = state.routes.length;
   const availableWidth = DOCK_WIDTH - DOCK_PADDING * 2;
   const tabWidth = availableWidth / routesCount;
@@ -53,7 +86,7 @@ function AnimatedFloatingTabBar({ state, descriptors, navigation }: BottomTabBar
       mass: 0.7,
       useNativeDriver: true,
     }).start();
-  }, [state.index, tabWidth]);
+  }, [state.index, tabWidth, slideAnim]);
 
   return (
     <View
@@ -66,7 +99,6 @@ function AnimatedFloatingTabBar({ state, descriptors, navigation }: BottomTabBar
       pointerEvents="box-none"
     >
       <View style={styles.floatingDock}>
-        {/* Kayan Yeşil Kapsül */}
         <Animated.View
           style={[
             styles.slidingCapsule,
@@ -79,16 +111,17 @@ function AnimatedFloatingTabBar({ state, descriptors, navigation }: BottomTabBar
           <View style={styles.capsuleInner} />
         </Animated.View>
 
-        {/* Sekme Butonları */}
         {state.routes.map((route, index) => {
           const isFocused = state.index === index;
           const meta = TAB_CONFIG[route.name] || {
-            label: route.name,
+            labelKey: `tabs.${route.name}`,
+            fallbackLabel: route.name,
             icon: 'apps',
             iconOutline: 'apps-outline',
           };
 
           const onPress = () => {
+            if (isTransitioning) return;
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             const event = navigation.emit({
               type: 'tabPress',
@@ -97,7 +130,21 @@ function AnimatedFloatingTabBar({ state, descriptors, navigation }: BottomTabBar
             });
 
             if (!isFocused && !event.defaultPrevented) {
-              navigation.navigate(route.name);
+              if (route.name === 'Plan') {
+                triggerTransition({
+                  targetRoute: 'Plan',
+                  variant: 'plan',
+                  navigate: () => navigation.navigate('Plan'),
+                });
+              } else if (route.name === 'Chat') {
+                triggerTransition({
+                  targetRoute: 'Chat',
+                  variant: 'chat',
+                  navigate: () => navigation.navigate('Chat'),
+                });
+              } else {
+                navigation.navigate(route.name);
+              }
             }
           };
 
@@ -124,7 +171,7 @@ function AnimatedFloatingTabBar({ state, descriptors, navigation }: BottomTabBar
                   isFocused ? styles.tabTextActive : styles.tabTextInactive,
                 ]}
               >
-                {meta.label}
+                {t(meta.labelKey, { defaultValue: meta.fallbackLabel })}
               </Text>
             </TouchableOpacity>
           );

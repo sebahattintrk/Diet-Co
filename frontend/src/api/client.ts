@@ -1,12 +1,14 @@
+// frontend/src/api/client.ts
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Render üzerindeki canlı API adresin
-export const API_BASE_URL = 'https://diet-co.onrender.com';
+export const API_BASE_URL = __DEV__
+  ? 'http://192.168.1.118:5001'
+  : 'https://diet-co.onrender.com';
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 45000, // Render Free plan uyku modundan uyanırken (cold start) ilk istek 30-40 sn sürebilir
+  timeout: 45000,
   headers: {
     'Content-Type': 'application/json',
   },

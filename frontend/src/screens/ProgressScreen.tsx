@@ -1,5 +1,5 @@
 // frontend/src/screens/ProgressScreen.tsx
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,11 +10,17 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
+  Animated,
+  Easing,
+  Dimensions,
+  StyleProp,
+  ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 
 import { api } from '@/api/client';
 import { useUserStore } from '@/store/userStore';
@@ -54,8 +60,295 @@ interface ProgressData {
   };
 }
 
+type GradientColors = [string, string, ...string[]];
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+
+const C = {
+  hairline: '#E5EAE8',
+  track: '#EEF3F0',
+  emerald: '#059669',
+  emeraldDeep: '#047857',
+  emeraldLight: '#10B981',
+  sky: '#0284C7',
+  textPrimary: '#0B172A',
+  textStrong: '#111827',
+  textSecondary: '#475569',
+  textBody: '#374151',
+  textMeta: '#64748B',
+  textMeta2: '#6B7280',
+  danger: '#DC2626',
+  amber: '#F59E0B',
+  violet: '#7C3AED',
+};
+
+const GRAD_BG: GradientColors = ['#F6FAF8', '#FFFFFF', '#F1F7F4'];
+const GRAD_HERO: GradientColors = ['#065F46', '#059669', '#10B981'];
+const GRAD_HERO_DANGER: GradientColors = ['#991B1B', '#DC2626', '#EF4444'];
+const GRAD_EMERALD: GradientColors = ['#34D399', '#059669'];
+const GRAD_AMBER: GradientColors = ['#FCD34D', '#F59E0B'];
+const GRAD_VIOLET: GradientColors = ['#A78BFA', '#7C3AED'];
+const GRAD_DANGER: GradientColors = ['#F87171', '#DC2626'];
+const GRAD_SKY: GradientColors = ['#38BDF8', '#0284C7'];
+const GRAD_WHITE: GradientColors = ['#FFFFFF', '#E7FBF1'];
+
+const SURFACE_EMERALD: GradientColors = ['#FFFFFF', '#F3FBF7', '#E6F8EF'];
+const SURFACE_WARM: GradientColors = ['#FFFFFF', '#FFF8F0', '#FFEFDD'];
+const SURFACE_PLAIN: GradientColors = ['#FFFFFF', '#FFFFFF', '#F8FBFA'];
+
+const TABULAR = { fontVariant: ['tabular-nums'] as ['tabular-nums'] };
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * Tasarım Bileşenleri (HomeScreen Uyumlu)
+ * ────────────────────────────────────────────────────────────────────────── */
+
+function FadeInUp({
+  delay = 0,
+  children,
+  style,
+}: {
+  delay?: number;
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(progress, {
+      toValue: 1,
+      duration: 280,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [progress, delay]);
+
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          opacity: progress,
+          transform: [
+            {
+              translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }),
+            },
+          ],
+        },
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+function Surface({
+  children,
+  gradient = SURFACE_PLAIN,
+  border = C.hairline,
+  shadow = C.textPrimary,
+  radius = 22,
+  fill = false,
+  style,
+  contentStyle,
+}: {
+  children: React.ReactNode;
+  gradient?: GradientColors;
+  border?: string;
+  shadow?: string;
+  radius?: number;
+  fill?: boolean;
+  style?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View
+      style={[
+        {
+          borderRadius: radius,
+          backgroundColor: '#FFFFFF',
+          shadowColor: shadow,
+          shadowOffset: { width: 0, height: 10 },
+          shadowOpacity: 0.08,
+          shadowRadius: 20,
+          elevation: 3,
+        },
+        fill && { flex: 1 },
+        style,
+      ]}
+    >
+      <View
+        style={[
+          { borderRadius: radius, overflow: 'hidden', borderWidth: 1, borderColor: border },
+          fill && { flex: 1 },
+        ]}
+      >
+        <LinearGradient
+          colors={gradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFillObject}
+        />
+        <View style={[fill && { flex: 1 }, contentStyle]}>{children}</View>
+      </View>
+    </View>
+  );
+}
+
+function ProgressBar({
+  percent,
+  height = 8,
+  colors: barColors = GRAD_EMERALD,
+  track = C.track,
+  minPercent = 0,
+}: {
+  percent: number;
+  height?: number;
+  colors?: GradientColors;
+  track?: string;
+  minPercent?: number;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const target = Math.max(minPercent, Math.min(100, percent));
+
+  useEffect(() => {
+    Animated.timing(anim, {
+      toValue: target,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [target, anim]);
+
+  return (
+    <View
+      style={{ height, borderRadius: height / 2, backgroundColor: track, overflow: 'hidden' }}
+    >
+      <Animated.View
+        style={{
+          height,
+          borderRadius: height / 2,
+          overflow: 'hidden',
+          width: anim.interpolate({
+            inputRange: [0, 100],
+            outputRange: ['0%', '100%'],
+            extrapolate: 'clamp',
+          }),
+        }}
+      >
+        <LinearGradient
+          colors={barColors}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={{ flex: 1 }}
+        />
+      </Animated.View>
+    </View>
+  );
+}
+
+function MacroTile({
+  label,
+  icon,
+  consumed,
+  target,
+  gradient,
+  accent,
+  over,
+  last,
+}: {
+  label: string;
+  icon: IconName;
+  consumed: number;
+  target: number;
+  gradient: GradientColors;
+  accent: string;
+  over?: boolean;
+  last?: boolean;
+}) {
+  const pct = Math.min(100, Math.round((consumed / (target || 1)) * 100));
+  const tone = over ? C.danger : accent;
+  return (
+    <View style={[styles.macroTile, !last && styles.macroTileDivider]}>
+      <View style={styles.macroLabelRow}>
+        <Ionicons name={icon} size={13} color={tone} />
+        <Text style={styles.macroLabel} numberOfLines={1}>
+          {label}
+        </Text>
+      </View>
+      <Text style={styles.macroValueLine} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+        <Text style={[styles.macroConsumed, over && { color: C.danger }]}>
+          {Math.round(consumed)}
+        </Text>
+        <Text style={styles.macroTarget}>
+          {' / '}
+          {Math.round(target)} g
+        </Text>
+      </Text>
+      <View style={{ marginTop: 9 }}>
+        <ProgressBar
+          percent={pct}
+          height={5}
+          colors={over ? GRAD_DANGER : gradient}
+          minPercent={pct > 0 ? 4 : 0}
+        />
+      </View>
+    </View>
+  );
+}
+
+function Orb({
+  size,
+  rgb,
+  alpha,
+  style,
+}: {
+  size: number;
+  rgb: string;
+  alpha: number;
+  style: ViewStyle;
+}) {
+  return (
+    <View pointerEvents="none" style={[{ position: 'absolute', width: size, height: size }, style]}>
+      {[1, 0.72, 0.46].map((l, i) => {
+        const s = size * l;
+        return (
+          <View
+            key={i}
+            style={{
+              position: 'absolute',
+              width: s,
+              height: s,
+              borderRadius: s / 2,
+              top: (size - s) / 2,
+              left: (size - s) / 2,
+              backgroundColor: `rgba(${rgb},${alpha})`,
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+function Background() {
+  return (
+    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+      <LinearGradient colors={GRAD_BG} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFillObject} />
+      <Orb size={SCREEN_W * 1.1} rgb="16,185,129" alpha={0.025} style={{ top: -SCREEN_H * 0.06, right: -SCREEN_W * 0.4 }} />
+      <Orb size={SCREEN_W * 0.9} rgb="186,230,253" alpha={0.04} style={{ bottom: SCREEN_H * 0.05, left: -SCREEN_W * 0.45 }} />
+    </View>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * Gelişim Ekranı
+ * ────────────────────────────────────────────────────────────────────────── */
+
 export function ProgressScreen() {
   const userId = useUserStore((s) => Number(s.user?.id) || 1);
+  const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -67,7 +360,7 @@ export function ProgressScreen() {
 
   const fetchProgress = useCallback(async (silent = false) => {
     try {
-      const res = await api.get<ProgressData>(`/progress/${userId}`).catch(() => 
+      const res = await api.get<ProgressData>(`/progress/${userId}`).catch(() =>
         api.get<ProgressData>(`/api/progress/${userId}`)
       );
       setData(res.data);
@@ -81,12 +374,10 @@ export function ProgressScreen() {
     }
   }, [userId]);
 
-  // Sayfa açıldığında ilk yükleme
   useEffect(() => {
     fetchProgress(false);
   }, [fetchProgress]);
 
-  // Sekmeye her basıldığında veya ekrana dönüldüğünde arka planda sessizce taze veriyi çek
   useFocusEffect(
     useCallback(() => {
       if (userId) {
@@ -96,6 +387,7 @@ export function ProgressScreen() {
   );
 
   const onRefresh = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setRefreshing(true);
     fetchProgress(false);
   };
@@ -111,20 +403,15 @@ export function ProgressScreen() {
           text: 'Kaldır',
           style: 'destructive',
           onPress: async () => {
-            console.log('--- SİLME BAŞLADI ---');
-            console.log('İstek atılan Base URL:', api.defaults.baseURL);
-            console.log('Silinecek ID:', mealId);
-
             try {
-              const res = await api.delete(`/api/progress/meal/${mealId}`);
-              console.log('Silme başarılı yanıt:', res.data);
+              await api.delete(`/api/progress/meal/${mealId}`);
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               fetchProgress(true);
             } catch (err: any) {
-              console.log('Tam URL:', (err.config?.baseURL || '') + (err.config?.url || ''));
-              console.log('Hata Kodu:', err?.response?.status);
-              console.log('Sunucu Yanıtı:', err?.response?.data);
-              Alert.alert('Hata', `404 Hatası! İstek atılan yer: ${(err.config?.baseURL || '') + (err.config?.url || '')}`);
+              Alert.alert(
+                'Hata',
+                `404 Hatası! İstek atılan yer: ${(err.config?.baseURL || '') + (err.config?.url || '')}`
+              );
             }
           },
         },
@@ -153,15 +440,28 @@ export function ProgressScreen() {
 
   if (loading && !refreshing) {
     return (
-      <View style={[styles.center, { backgroundColor: colors.bg }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={{ color: colors.textMid, marginTop: 12, fontSize: 13 }}>Veriler yükleniyor…</Text>
+      <View style={styles.root}>
+        <Background />
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={C.emerald} />
+          <Text style={styles.loadingText}>Veriler yükleniyor…</Text>
+        </View>
       </View>
     );
   }
 
-  const totals = data?.today.totals || { total_calories: 0, total_protein: 0, total_carbs: 0, total_fats: 0 };
-  const targets = data?.targets || { calorie_target: 2000, protein_target: 120, carbs_target: 250, fats_target: 60 };
+  const totals = data?.today.totals || {
+    total_calories: 0,
+    total_protein: 0,
+    total_carbs: 0,
+    total_fats: 0,
+  };
+  const targets = data?.targets || {
+    calorie_target: 2000,
+    protein_target: 120,
+    carbs_target: 250,
+    fats_target: 60,
+  };
 
   const currentEatenCal = Number(totals.total_calories || 0);
   const targetCal = Number(targets.calorie_target || 2000);
@@ -169,324 +469,427 @@ export function ProgressScreen() {
   const exceededAmount = currentEatenCal - targetCal;
 
   const calProgress = Math.min(100, Math.round((currentEatenCal / (targetCal || 1)) * 100));
-  const proProgress = Math.min(100, Math.round((Number(totals.total_protein) / (targets.protein_target || 1)) * 100));
-
   const proteinDiff = Math.round(Number(targets.protein_target) - Number(totals.total_protein));
   const calDiff = Math.round(targetCal - currentEatenCal);
 
-  return (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 160 }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-      >
-        {/* Üst Başlık */}
-        <View style={styles.screenHeader}>
-          <Text style={styles.screenHeaderSub}>GELİŞİM & RAPORLAR</Text>
-          <Text style={styles.screenHeaderTitle}>Günlük İlerleme</Text>
-        </View>
+  const heroGradient = isCalExceeded ? GRAD_HERO_DANGER : GRAD_HERO;
+  const heroBase = isCalExceeded ? '#B91C1C' : '#047857';
 
-        {/* 1. Günün Kalori & Makro Durumu Kartı */}
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.liveIndicatorRow}>
-              <View style={[styles.liveDot, isCalExceeded && { backgroundColor: '#EF4444' }]} />
-              <Text style={[styles.cardTagTitle, isCalExceeded && { color: '#EF4444' }]}>
-                {isCalExceeded ? 'KALORİ HEDEFİ AŞILDI' : 'GÜNLÜK KALORİ DENGESİ'}
+  return (
+    <View style={styles.root}>
+      <Background />
+
+      <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={{
+            paddingTop: Math.max(insets.top * 0.1, 6),
+            paddingBottom: 150,
+            paddingHorizontal: 20,
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={C.emerald} />
+          }
+        >
+          {/* ── Üst Başlık ─────────────────────────────────────────────── */}
+          <FadeInUp delay={0} style={styles.topRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.eyebrowText} numberOfLines={1}>
+                GELİŞİM & RAPORLAR
+              </Text>
+              <Text style={styles.screenTitle} numberOfLines={1}>
+                Günlük İlerleme
               </Text>
             </View>
-            <Text style={[styles.percentTag, isCalExceeded && { color: '#EF4444' }]}>
-              %{calProgress}
-            </Text>
-          </View>
+          </FadeInUp>
 
-          {/* Ortalı Kalori Alanı */}
-          <View style={styles.primaryCalorieBox}>
-            <Text style={[styles.primaryCalorieVal, isCalExceeded && { color: '#EF4444' }]}>
-              {currentEatenCal.toLocaleString('tr-TR')}
-            </Text>
-            <Text style={styles.primaryCalorieSub}>
-              / {targetCal.toLocaleString('tr-TR')} kcal tüketildi
-            </Text>
-          </View>
-
-          <View style={styles.progressBarBg}>
+          {/* ── 1. Hero: Günün Kalori & Makro Durumu Kartı ─────────────── */}
+          <FadeInUp delay={50} style={styles.sectionGap}>
             <View
               style={[
-                styles.progressBarFill,
-                {
-                  width: `${calProgress}%`,
-                  backgroundColor: isCalExceeded ? '#EF4444' : '#059669',
-                },
+                styles.heroShadow,
+                { shadowColor: isCalExceeded ? C.danger : C.emeraldDeep },
               ]}
-            />
-          </View>
-
-          {isCalExceeded ? (
-            <View style={styles.exceededBadge}>
-              <Ionicons name="alert-circle" size={15} color="#DC2626" />
-              <Text style={styles.exceededBadgeText}>
-                Günlük kalori hedefi {exceededAmount} kcal aşıldı!
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.statusSubTextRow}>
-              <Text style={styles.statusSubText}>
-                {calDiff === 0 ? 'Hedefe tam ulaşıldı!' : `Hedefe ulaşmak için ${calDiff} kcal kaldı`}
-              </Text>
-            </View>
-          )}
-
-          {/* Makro Şeridi */}
-          <View style={styles.macroStripContainer}>
-            <View style={styles.macroItemCol}>
-              <Text style={styles.macroItemLabel}>PROTEİN</Text>
-              <Text style={[styles.macroItemVal, { color: '#059669' }]}>
-                {Math.round(Number(totals.total_protein))}
-                <Text style={styles.macroItemMax}>/{targets.protein_target}g</Text>
-              </Text>
-            </View>
-
-            <View style={styles.macroDivider} />
-
-            <View style={styles.macroItemCol}>
-              <Text style={styles.macroItemLabel}>KARB</Text>
-              <Text style={[styles.macroItemVal, { color: '#0284C7' }]}>
-                {Math.round(Number(totals.total_carbs))}
-                <Text style={styles.macroItemMax}>/{targets.carbs_target}g</Text>
-              </Text>
-            </View>
-
-            <View style={styles.macroDivider} />
-
-            <View style={styles.macroItemCol}>
-              <Text style={styles.macroItemLabel}>SAĞLIKLI YAĞ</Text>
-              <Text style={[styles.macroItemVal, { color: '#D97706' }]}>
-                {Math.round(Number(totals.total_fats))}
-                <Text style={styles.macroItemMax}>/{targets.fats_target}g</Text>
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* 2. AI Tarafından Kaydedilen Yemekler */}
-        <View style={[styles.card, { marginTop: 14 }]}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.liveIndicatorRow}>
-              <Ionicons name="restaurant-outline" size={17} color="#059669" />
-              <Text style={styles.cardTagTitle}>BUGÜN YENENLER (AI GÜNLÜK)</Text>
-            </View>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{data?.today.meals.length || 0} Öğün</Text>
-            </View>
-          </View>
-
-          {data?.today.meals && data.today.meals.length > 0 ? (
-            <View style={{ marginTop: 4 }}>
-              {data.today.meals.map((m, idx) => (
-                <View
-                  key={m.id}
-                  style={[
-                    styles.mealItemRow,
-                    idx === data.today.meals.length - 1 && { borderBottomWidth: 0 },
-                  ]}
+            >
+              <View style={[styles.heroClip, { backgroundColor: heroBase }]}>
+                <LinearGradient
+                  colors={heroGradient}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.heroTop}
                 >
-                  {/* Kırmızı Yuvarlak Eksi Butonu */}
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    onPress={() => handleDeleteMeal(m.id, m.food_name)}
-                    style={{
-                      width: 22,
-                      height: 22,
-                      minWidth: 22,
-                      minHeight: 22,
-                      borderRadius: 11,
-                      backgroundColor: '#EF4444',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      marginRight: 10,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: '#FFFFFF',
-                        fontSize: 15,
-                        fontWeight: '900',
-                        lineHeight: 16,
-                        textAlign: 'center',
-                        marginTop: -2,
-                      }}
-                    >
-                      -
-                    </Text>
-                  </TouchableOpacity>
+                  <View pointerEvents="none" style={styles.heroCircleA} />
+                  <View pointerEvents="none" style={styles.heroCircleB} />
 
-                  {/* Yemek Başlığı ve Makro Detayları */}
-                  <View style={styles.mealTextWrapper}>
-                    <Text style={styles.mealItemTitle} numberOfLines={1}>{m.food_name}</Text>
-                    <Text style={styles.mealItemMeta} numberOfLines={1}>
-                      Saat {m.time} · {m.protein_g}g Protein · {m.carbs_g}g Karb
-                    </Text>
+                  <View style={styles.heroHeader}>
+                    <View style={styles.heroTitleRow}>
+                      <View style={styles.heroDot} />
+                      <Text style={styles.heroTitle} numberOfLines={1}>
+                        {isCalExceeded ? 'KALORİ HEDEFİ AŞILDI' : 'GÜNLÜK KALORİ DENGESİ'}
+                      </Text>
+                    </View>
+                    <View style={styles.heroPercentChip}>
+                      <Text style={styles.heroPercentText}>%{calProgress}</Text>
+                    </View>
                   </View>
 
-                  {/* Sağ Kalori Rozeti */}
-                  <View style={styles.badgeCal}>
-                    <Text style={styles.badgeCalText}>+{m.calories} kcal</Text>
+                  <View style={styles.heroMid}>
+                    <View style={styles.heroNumberCol}>
+                      <Text
+                        style={styles.heroNumber}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.6}
+                      >
+                        {currentEatenCal.toLocaleString('tr-TR')}
+                      </Text>
+                      <Text style={styles.heroCaption} numberOfLines={1}>
+                        / {targetCal.toLocaleString('tr-TR')} kcal tüketildi
+                      </Text>
+                    </View>
+
+                    <View style={styles.heroStats}>
+                      <View>
+                        <Text style={styles.heroStatValue} numberOfLines={1}>
+                          {isCalExceeded ? `+${exceededAmount}` : Math.max(0, calDiff)}
+                        </Text>
+                        <Text style={styles.heroStatLabel} numberOfLines={1}>
+                          {isCalExceeded ? 'Aşılan kcal' : 'Kalan kcal'}
+                        </Text>
+                      </View>
+                      <View>
+                        <Text style={styles.heroStatValue} numberOfLines={1}>
+                          {data?.today.meals.length || 0}
+                        </Text>
+                        <Text style={styles.heroStatLabel} numberOfLines={1}>
+                          Kayıtlı öğün
+                        </Text>
+                      </View>
+                    </View>
                   </View>
+
+                  <ProgressBar
+                    percent={calProgress}
+                    height={10}
+                    minPercent={calProgress > 0 ? 4 : 0}
+                    colors={GRAD_WHITE}
+                    track="rgba(255,255,255,0.25)"
+                  />
+
+                  {isCalExceeded ? (
+                    <View style={styles.exceededBanner}>
+                      <Ionicons name="alert-circle" size={15} color="#FFFFFF" />
+                      <Text style={styles.exceededText}>
+                        Günlük kalori hedefi {exceededAmount} kcal aşıldı!
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.statusSubTextRow}>
+                      <Text style={styles.heroSummaryText} numberOfLines={1}>
+                        {calDiff === 0
+                          ? 'Hedefe tam ulaşıldı!'
+                          : `Hedefe ulaşmak için ${calDiff} kcal kaldı`}
+                      </Text>
+                    </View>
+                  )}
+                </LinearGradient>
+
+                <View style={styles.macroPanel}>
+                  <MacroTile
+                    label="PROTEİN"
+                    icon="barbell-outline"
+                    consumed={Number(totals.total_protein)}
+                    target={Number(targets.protein_target)}
+                    gradient={GRAD_EMERALD}
+                    accent={C.emerald}
+                    over={Number(totals.total_protein) > Number(targets.protein_target)}
+                  />
+                  <MacroTile
+                    label="KARB"
+                    icon="nutrition-outline"
+                    consumed={Number(totals.total_carbs)}
+                    target={Number(targets.carbs_target)}
+                    gradient={GRAD_AMBER}
+                    accent={C.amber}
+                  />
+                  <MacroTile
+                    label="SAĞLIKLI YAĞ"
+                    icon="pie-chart-outline"
+                    consumed={Number(totals.total_fats)}
+                    target={Number(targets.fats_target)}
+                    gradient={GRAD_VIOLET}
+                    accent={C.violet}
+                    over={Number(totals.total_fats) > Number(targets.fats_target)}
+                    last
+                  />
                 </View>
-              ))}
+              </View>
             </View>
-          ) : (
-            <View style={styles.emptyMealBox}>
-              <Ionicons name="chatbubble-ellipses-outline" size={32} color="#CBD5E1" />
-              <Text style={styles.emptyMealTitle}>Bugün henüz bir öğün kaydetmedin.</Text>
-              <Text style={styles.emptyMealSub}>
-                AI Koç'a "150 gr tavuk pilav yedim" yaz, öğünün otomatik olarak buraya eklensin.
-              </Text>
-            </View>
-          )}
-        </View>
+          </FadeInUp>
 
-        {/* 3. AI Koç Dönemsel Raporu */}
-        <View style={[styles.card, { marginTop: 14 }]}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.liveIndicatorRow}>
-              <Ionicons name="sparkles" size={17} color="#D97706" />
-              <Text style={[styles.cardTagTitle, { color: '#B45309' }]}>AI KOÇ ANALİZ RAPORU</Text>
-            </View>
-          </View>
-
-          <Text style={styles.reportIntroText}>
-            Beslenme disiplinini net veriler ve kişiselleştirilmiş koçluk geri bildirimiyle incele.
-          </Text>
-
-          {/* Dönem Butonları */}
-          <View style={styles.periodTabsRow}>
-            <Pressable
-              onPress={() => handleGenerateReport('daily')}
-              disabled={reportLoading}
-              style={[styles.periodTabBtn, reportPeriod === 'daily' && styles.periodTabBtnActive]}
+          {/* ── 2. AI Tarafından Kaydedilen Yemekler ───────────────────── */}
+          <FadeInUp delay={105} style={styles.sectionGap}>
+            <Surface
+              radius={24}
+              gradient={SURFACE_PLAIN}
+              border="#CDEFDD"
+              shadow={C.emerald}
+              contentStyle={styles.cardContent}
             >
-              <Text style={[styles.periodTabBtnText, reportPeriod === 'daily' && styles.periodTabBtnTextActive]}>
-                Günlük Rapor
-              </Text>
-            </Pressable>
+              <LinearGradient
+                colors={['#059669', '#10B981', '#A7F3D0']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.topAccentStrip}
+              />
 
-            <Pressable
-              onPress={() => handleGenerateReport('weekly')}
-              disabled={reportLoading}
-              style={[styles.periodTabBtn, reportPeriod === 'weekly' && styles.periodTabBtnActive]}
-            >
-              <Text style={[styles.periodTabBtnText, reportPeriod === 'weekly' && styles.periodTabBtnTextActive]}>
-                Haftalık Rapor
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => handleGenerateReport('monthly')}
-              disabled={reportLoading}
-              style={[styles.periodTabBtn, reportPeriod === 'monthly' && styles.periodTabBtnActive]}
-            >
-              <Text style={[styles.periodTabBtnText, reportPeriod === 'monthly' && styles.periodTabBtnTextActive]}>
-                Aylık Rapor
-              </Text>
-            </Pressable>
-          </View>
-
-          {reportLoading && (
-            <View style={styles.reportLoadingBox}>
-              <ActivityIndicator size="small" color="#059669" />
-              <Text style={styles.reportLoadingText}>
-                AI Koç verilerini analiz edip tabloyu hazırlıyor…
-              </Text>
-            </View>
-          )}
-
-          {/* RAPOR VERİ TABLOSU VE İÇGÖRÜLER */}
-          {aiReport && !reportLoading && (
-            <View style={{ marginTop: 10 }}>
-              <View style={styles.tableCard}>
-                <View style={styles.tableHeaderRow}>
-                  <Text style={[styles.tableHeadCell, { flex: 1.2 }]}>METRİK</Text>
-                  <Text style={styles.tableHeadCell}>HEDEF</Text>
-                  <Text style={styles.tableHeadCell}>ALINAN</Text>
-                  <Text style={[styles.tableHeadCell, { textAlign: 'right' }]}>DURUM</Text>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.liveIndicatorRow}>
+                  <LinearGradient colors={GRAD_EMERALD} style={styles.iconBadge}>
+                    <Ionicons name="restaurant-outline" size={14} color="#FFFFFF" />
+                  </LinearGradient>
+                  <Text style={styles.cardTagTitle} numberOfLines={1}>
+                    BUGÜN YENENLER (AI GÜNLÜK)
+                  </Text>
                 </View>
-
-                {/* Kalori */}
-                <View style={styles.tableBodyRow}>
-                  <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🔥 Kalori</Text>
-                  <Text style={styles.tableBodyVal}>{targetCal}</Text>
-                  <Text style={styles.tableBodyVal}>{currentEatenCal}</Text>
-                  <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <View style={[styles.statusPill, isCalExceeded ? styles.pillRed : styles.pillGreen]}>
-                      <Text style={[styles.statusPillText, isCalExceeded ? styles.pillTextRed : styles.pillTextGreen]}>
-                        {isCalExceeded ? `+${exceededAmount}` : calDiff === 0 ? 'Sınırda' : `${calDiff} kaldı`}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Protein */}
-                <View style={styles.tableBodyRow}>
-                  <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🥩 Protein</Text>
-                  <Text style={styles.tableBodyVal}>{targets.protein_target}g</Text>
-                  <Text style={styles.tableBodyVal}>{Math.round(Number(totals.total_protein))}g</Text>
-                  <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <View style={[styles.statusPill, proteinDiff > 10 ? styles.pillAmber : styles.pillGreen]}>
-                      <Text style={[styles.statusPillText, proteinDiff > 10 ? styles.pillTextAmber : styles.pillTextGreen]}>
-                        {proteinDiff > 0 ? `-${proteinDiff}g` : 'Hedefte'}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Karbonhidrat */}
-                <View style={styles.tableBodyRow}>
-                  <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🌾 Karb</Text>
-                  <Text style={styles.tableBodyVal}>{targets.carbs_target}g</Text>
-                  <Text style={styles.tableBodyVal}>{Math.round(Number(totals.total_carbs))}g</Text>
-                  <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <View style={[styles.statusPill, styles.pillSlate]}>
-                      <Text style={[styles.statusPillText, styles.pillTextSlate]}>
-                        %{Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Yağ */}
-                <View style={[styles.tableBodyRow, { borderBottomWidth: 0 }]}>
-                  <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🥑 Yağ</Text>
-                  <Text style={styles.tableBodyVal}>{targets.fats_target}g</Text>
-                  <Text style={styles.tableBodyVal}>{Math.round(Number(totals.total_fats))}g</Text>
-                  <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <View style={[styles.statusPill, totals.total_fats > targets.fats_target ? styles.pillRed : styles.pillSlate]}>
-                      <Text style={[styles.statusPillText, totals.total_fats > targets.fats_target ? styles.pillTextRed : styles.pillTextSlate]}>
-                        {totals.total_fats > targets.fats_target ? 'Yüksek' : 'Dengeli'}
-                      </Text>
-                    </View>
-                  </View>
+                <View style={styles.countBadge}>
+                  <Text style={styles.countBadgeText}>{data?.today.meals.length || 0} Öğün</Text>
                 </View>
               </View>
 
-              <ReportCardsViewer report={aiReport} />
-            </View>
-          )}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+              {data?.today.meals && data.today.meals.length > 0 ? (
+                <View style={{ marginTop: 4 }}>
+                  {data.today.meals.map((m, idx) => (
+                    <View
+                      key={m.id}
+                      style={[
+                        styles.mealItemRow,
+                        idx === data.today.meals.length - 1 && { borderBottomWidth: 0, paddingBottom: 4 },
+                      ]}
+                    >
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                        onPress={() => handleDeleteMeal(m.id, m.food_name)}
+                        style={styles.deleteCircleBtn}
+                      >
+                        <Ionicons name="remove" size={14} color="#FFFFFF" />
+                      </TouchableOpacity>
+
+                      <View style={styles.mealTextWrapper}>
+                        <Text style={styles.mealItemTitle} numberOfLines={1}>
+                          {m.food_name}
+                        </Text>
+                        <Text style={styles.mealItemMeta} numberOfLines={1}>
+                          Saat {m.time} · {m.protein_g}g Protein · {m.carbs_g}g Karb
+                        </Text>
+                      </View>
+
+                      <View style={styles.badgeCal}>
+                        <Text style={styles.badgeCalText}>+{m.calories} kcal</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View style={styles.emptyMealBox}>
+                  <View style={styles.emptyIconCircle}>
+                    <Ionicons name="chatbubble-ellipses-outline" size={24} color={C.emerald} />
+                  </View>
+                  <Text style={styles.emptyMealTitle}>Bugün henüz bir öğün kaydetmedin.</Text>
+                  <Text style={styles.emptyMealSub}>
+                    AI Koç'a "150 gr tavuk pilav yedim" yaz, öğünün otomatik olarak buraya eklensin.
+                  </Text>
+                </View>
+              )}
+            </Surface>
+          </FadeInUp>
+
+          {/* ── 3. AI Koç Dönemsel Raporu ──────────────────────────────── */}
+          <FadeInUp delay={155} style={styles.sectionGap}>
+            <Surface
+              radius={24}
+              gradient={SURFACE_WARM}
+              border="#FBD9B5"
+              shadow="#F97316"
+              contentStyle={styles.cardContent}
+            >
+              <LinearGradient
+                colors={['#F59E0B', '#EA580C', '#FDE68A']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.topAccentStrip}
+              />
+
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.liveIndicatorRow}>
+                  <LinearGradient colors={GRAD_AMBER} style={styles.iconBadge}>
+                    <Ionicons name="sparkles" size={14} color="#FFFFFF" />
+                  </LinearGradient>
+                  <Text style={[styles.cardTagTitle, { color: '#B45309' }]} numberOfLines={1}>
+                    AI KOÇ ANALİZ RAPORU
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.reportIntroText}>
+                Beslenme disiplinini net veriler ve kişiselleştirilmiş koçluk geri bildirimiyle incele.
+              </Text>
+
+              <View style={styles.periodTabsRow}>
+                {(
+                  [
+                    { key: 'daily', label: 'Günlük Rapor' },
+                    { key: 'weekly', label: 'Haftalık Rapor' },
+                    { key: 'monthly', label: 'Aylık Rapor' },
+                  ] as const
+                ).map((item) => {
+                  const active = reportPeriod === item.key;
+                  return (
+                    <Pressable
+                      key={item.key}
+                      onPress={() => handleGenerateReport(item.key)}
+                      disabled={reportLoading}
+                      style={[styles.periodTabBtn, active && styles.periodTabBtnActive]}
+                    >
+                      <Text style={[styles.periodTabBtnText, active && styles.periodTabBtnTextActive]}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {reportLoading && (
+                <View style={styles.reportLoadingBox}>
+                  <ActivityIndicator size="small" color={C.emerald} />
+                  <Text style={styles.reportLoadingText}>
+                    AI Koç verilerini analiz edip tabloyu hazırlıyor…
+                  </Text>
+                </View>
+              )}
+
+              {aiReport && !reportLoading && (
+                <View style={{ marginTop: 12 }}>
+                  <View style={styles.tableCard}>
+                    <View style={styles.tableHeaderRow}>
+                      <Text style={[styles.tableHeadCell, { flex: 1.2 }]}>METRİK</Text>
+                      <Text style={styles.tableHeadCell}>HEDEF</Text>
+                      <Text style={styles.tableHeadCell}>ALINAN</Text>
+                      <Text style={[styles.tableHeadCell, { textAlign: 'right' }]}>DURUM</Text>
+                    </View>
+
+                    <View style={styles.tableBodyRow}>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🔥 Kalori</Text>
+                      <Text style={styles.tableBodyVal}>{targetCal}</Text>
+                      <Text style={styles.tableBodyVal}>{currentEatenCal}</Text>
+                      <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            isCalExceeded ? styles.pillRed : styles.pillGreen,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              isCalExceeded ? styles.pillTextRed : styles.pillTextGreen,
+                            ]}
+                          >
+                            {isCalExceeded
+                              ? `+${exceededAmount}`
+                              : calDiff === 0
+                              ? 'Sınırda'
+                              : `${calDiff} kaldı`}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.tableBodyRow}>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🥩 Protein</Text>
+                      <Text style={styles.tableBodyVal}>{targets.protein_target}g</Text>
+                      <Text style={styles.tableBodyVal}>
+                        {Math.round(Number(totals.total_protein))}g
+                      </Text>
+                      <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            proteinDiff > 10 ? styles.pillAmber : styles.pillGreen,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              proteinDiff > 10 ? styles.pillTextAmber : styles.pillTextGreen,
+                            ]}
+                          >
+                            {proteinDiff > 0 ? `-${proteinDiff}g` : 'Hedefte'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.tableBodyRow}>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🌾 Karb</Text>
+                      <Text style={styles.tableBodyVal}>{targets.carbs_target}g</Text>
+                      <Text style={styles.tableBodyVal}>
+                        {Math.round(Number(totals.total_carbs))}g
+                      </Text>
+                      <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                        <View style={[styles.statusPill, styles.pillSlate]}>
+                          <Text style={[styles.statusPillText, styles.pillTextSlate]}>
+                            %{Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={[styles.tableBodyRow, { borderBottomWidth: 0 }]}>
+                      <Text style={[styles.tableBodyName, { flex: 1.2 }]}>🥑 Yağ</Text>
+                      <Text style={styles.tableBodyVal}>{targets.fats_target}g</Text>
+                      <Text style={styles.tableBodyVal}>
+                        {Math.round(Number(totals.total_fats))}g
+                      </Text>
+                      <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            totals.total_fats > targets.fats_target
+                              ? styles.pillRed
+                              : styles.pillSlate,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              totals.total_fats > targets.fats_target
+                                ? styles.pillTextRed
+                                : styles.pillTextSlate,
+                            ]}
+                          >
+                            {totals.total_fats > targets.fats_target ? 'Yüksek' : 'Dengeli'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+
+                  <ReportCardsViewer report={aiReport} />
+                </View>
+              )}
+            </Surface>
+          </FadeInUp>
+        </ScrollView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 function ReportCardsViewer({ report }: { report: string }) {
-  const cleanReport = report
-    .replace(/^Selam.*?değerlendirmemiz:\s*/i, '')
-    .trim();
-
+  const cleanReport = report.replace(/^Selam.*?değerlendirmemiz:\s*/i, '').trim();
   const rawSections = cleanReport.split(/\n(?=\s*[\*\-]\s*\*\*)/g);
 
   return (
@@ -497,14 +900,14 @@ function ReportCardsViewer({ report }: { report: string }) {
         let body = sec.replace(/[\*\-]\s*\*\*.*?\*\*:?/, '').trim();
         body = body.replace(/\*\*/g, '').replace(/^\s*[\*\-]\s*/gm, '• ');
 
-        let iconName: any = 'bulb-outline';
-        let cardBg = '#F8FAFC';
-        let borderColor = '#E2E8F0';
-        let badgeColor = '#059669';
+        let iconName: IconName = 'bulb-outline';
+        let cardBg = '#FFFFFF';
+        let borderColor = C.hairline;
+        let badgeColor = C.emerald;
 
         if (title.toLowerCase().includes('özet')) {
           iconName = 'analytics-outline';
-          badgeColor = '#0284C7';
+          badgeColor = C.sky;
         } else if (title.toLowerCase().includes('ihtiyaç') || title.toLowerCase().includes('kalan')) {
           iconName = 'alert-circle-outline';
           badgeColor = '#D97706';
@@ -512,7 +915,7 @@ function ReportCardsViewer({ report }: { report: string }) {
           iconName = 'fast-food-outline';
           cardBg = '#F0FDF4';
           borderColor = '#A7F3D0';
-          badgeColor = '#059669';
+          badgeColor = C.emerald;
         } else if (title.toLowerCase().includes('hatırlatma') || title.toLowerCase().includes('kapanış')) {
           iconName = 'shield-checkmark-outline';
           badgeColor = '#6366F1';
@@ -535,348 +938,282 @@ function ReportCardsViewer({ report }: { report: string }) {
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  root: { flex: 1, backgroundColor: '#F6FAF8' },
+  scrollView: { flex: 1 },
+  sectionGap: { marginTop: 14 },
 
-  screenHeader: {
-    paddingVertical: 6,
-    marginBottom: 8,
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  loadingText: { color: C.textMeta, marginTop: 12, fontSize: 13, fontWeight: '600' },
+
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
   },
-  screenHeaderSub: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#059669',
+  eyebrowText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: C.emerald,
     textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
   },
-  screenHeaderTitle: {
-    fontSize: 24,
+  screenTitle: {
+    fontSize: 22,
     fontWeight: '900',
-    color: '#111827',
+    color: C.textPrimary,
+    letterSpacing: -0.5,
     marginTop: 2,
   },
 
-  card: {
+  /* Hero */
+  heroShadow: {
+    borderRadius: 28,
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    elevation: 6,
   },
+  heroClip: { borderRadius: 28, overflow: 'hidden' },
+  heroCircleA: {
+    position: 'absolute',
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    top: -90,
+    right: -70,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  heroCircleB: {
+    position: 'absolute',
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+    bottom: -30,
+    left: -60,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  heroTop: { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 22 },
+  heroHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  heroTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  heroDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#FFFFFF' },
+  heroTitle: { flexShrink: 1, fontSize: 11.5, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.9 },
+  heroPercentChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  heroPercentText: { fontSize: 12.5, fontWeight: '800', color: '#FFFFFF', ...TABULAR },
+  heroMid: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, marginTop: 18, marginBottom: 18 },
+  heroNumberCol: { flex: 1, minWidth: 0 },
+  heroNumber: {
+    fontSize: 54,
+    lineHeight: 60,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -2,
+    ...TABULAR,
+  },
+  heroCaption: { fontSize: 13.5, fontWeight: '600', color: '#FFFFFF', opacity: 0.88, marginTop: 2, ...TABULAR },
+  heroStats: {
+    flexShrink: 0,
+    maxWidth: '44%',
+    gap: 10,
+    paddingLeft: 14,
+    borderLeftWidth: 1,
+    borderLeftColor: 'rgba(255,255,255,0.3)',
+  },
+  heroStatValue: { fontSize: 17, fontWeight: '800', color: '#FFFFFF', ...TABULAR },
+  heroStatLabel: { fontSize: 11, fontWeight: '600', color: '#FFFFFF', opacity: 0.82, marginTop: 1 },
+  statusSubTextRow: { alignItems: 'center', marginTop: 12 },
+  heroSummaryText: { fontSize: 12, fontWeight: '600', color: '#FFFFFF', opacity: 0.9, ...TABULAR },
+  exceededBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  exceededText: { fontSize: 12.5, fontWeight: '600', color: '#FFFFFF', ...TABULAR },
+
+  /* Makro paneli */
+  macroPanel: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 16,
+    paddingHorizontal: 6,
+  },
+  macroTile: { flex: 1, minWidth: 0, paddingHorizontal: 12 },
+  macroTileDivider: { borderRightWidth: 1, borderRightColor: '#EEF3F0' },
+  macroLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 5 },
+  macroLabel: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: C.textSecondary },
+  macroValueLine: { fontSize: 12, ...TABULAR },
+  macroConsumed: { fontSize: 16, fontWeight: '800', color: C.textStrong, ...TABULAR },
+  macroTarget: { fontSize: 12, fontWeight: '600', color: C.textMeta2, ...TABULAR },
+
+  /* Ortak Kart */
+  cardContent: { padding: 18, paddingTop: 21 },
+  topAccentStrip: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    gap: 8,
+    marginBottom: 12,
   },
-  liveIndicatorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  liveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#10B981',
-  },
+  liveIndicatorRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  iconBadge: { width: 26, height: 26, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   cardTagTitle: {
+    flexShrink: 1,
     fontSize: 11,
     fontWeight: '800',
-    color: '#6B7280',
+    color: C.emeraldDeep,
     letterSpacing: 0.8,
-  },
-  percentTag: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#6B7280',
-  },
-
-  primaryCalorieBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 4,
-  },
-  primaryCalorieVal: {
-    fontSize: 36,
-    fontWeight: '900',
-    color: '#111827',
-    letterSpacing: -0.5,
-  },
-  primaryCalorieSub: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#6B7280',
-    marginTop: 1,
-  },
-  progressBarBg: {
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#F3F4F6',
-    overflow: 'hidden',
-    marginTop: 10,
-  },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  statusSubTextRow: {
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  statusSubText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#6B7280',
-  },
-  exceededBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FEE2E2',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    marginTop: 10,
-  },
-  exceededBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#DC2626',
-  },
-
-  macroStripContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: '#F9FAFB',
-    borderRadius: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginTop: 14,
-    borderWidth: 1,
-    borderColor: '#F3F4F6',
-  },
-  macroItemCol: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  macroItemLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#6B7280',
-    letterSpacing: 0.6,
-    marginBottom: 2,
-  },
-  macroItemVal: {
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  macroItemMax: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#9CA3AF',
-  },
-  macroDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#E5E7EB',
-    alignSelf: 'center',
   },
 
   countBadge: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
-  countBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#4B5563',
-  },
+  countBadgeText: { fontSize: 11, fontWeight: '800', color: C.emeraldDeep, ...TABULAR },
+
   mealItemRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: '#EEF3F0',
   },
-  mealTextWrapper: {
-    flex: 1,
-    marginRight: 8,
-  },
-  mealItemTitle: {
-    color: '#111827',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  mealItemMeta: {
-    color: '#6B7280',
-    fontSize: 11.5,
-    marginTop: 2,
-  },
-  badgeCal: {
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    flexShrink: 0,
-  },
-  badgeCalText: {
-    color: '#059669',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  emptyMealBox: {
-    paddingVertical: 20,
+  deleteCircleBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#EF4444',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    marginRight: 11,
+    flexShrink: 0,
   },
-  emptyMealTitle: {
-    color: '#4B5563',
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 6,
-    textAlign: 'center',
+  mealTextWrapper: { flex: 1, marginRight: 8, minWidth: 0 },
+  mealItemTitle: { color: C.textPrimary, fontSize: 14, fontWeight: '700' },
+  mealItemMeta: { color: C.textMeta, fontSize: 11.5, marginTop: 2, ...TABULAR },
+  badgeCal: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+    borderRadius: 10,
+    flexShrink: 0,
   },
+  badgeCalText: { color: C.emeraldDeep, fontSize: 12, fontWeight: '800', ...TABULAR },
+
+  emptyMealBox: {
+    paddingVertical: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  emptyIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyMealTitle: { color: C.textPrimary, fontSize: 13.5, fontWeight: '700', textAlign: 'center' },
   emptyMealSub: {
-    color: '#9CA3AF',
-    fontSize: 11.5,
+    color: C.textMeta,
+    fontSize: 12,
     textAlign: 'center',
-    paddingHorizontal: 16,
-    lineHeight: 16,
+    paddingHorizontal: 14,
+    lineHeight: 17,
   },
 
-  reportIntroText: {
-    color: '#6B7280',
-    fontSize: 12.5,
-    lineHeight: 17,
-    marginBottom: 12,
-  },
-  periodTabsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
+  reportIntroText: { color: C.textSecondary, fontSize: 12.5, lineHeight: 18, marginBottom: 12 },
+  periodTabsRow: { flexDirection: 'row', gap: 8 },
   periodTabBtn: {
     flex: 1,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: '#F3F4F6',
+    paddingVertical: 9.5,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: C.hairline,
     alignItems: 'center',
     justifyContent: 'center',
   },
   periodTabBtnActive: {
-    backgroundColor: '#059669',
+    backgroundColor: C.emerald,
+    borderColor: C.emerald,
   },
-  periodTabBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#4B5563',
-  },
-  periodTabBtnTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  reportLoadingBox: {
-    paddingVertical: 20,
-    alignItems: 'center',
-    gap: 6,
-  },
-  reportLoadingText: {
-    color: '#6B7280',
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  periodTabBtnText: { fontSize: 11.5, fontWeight: '700', color: C.textSecondary },
+  periodTabBtnTextActive: { color: '#FFFFFF', fontWeight: '800' },
+
+  reportLoadingBox: { paddingVertical: 20, alignItems: 'center', gap: 6 },
+  reportLoadingText: { color: C.textMeta, fontSize: 12, fontWeight: '600' },
 
   tableCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: C.hairline,
     overflow: 'hidden',
   },
   tableHeaderRow: {
     flexDirection: 'row',
-    backgroundColor: '#F9FAFB',
-    paddingVertical: 8,
+    backgroundColor: '#F6FAF8',
+    paddingVertical: 9,
     paddingHorizontal: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: C.hairline,
   },
   tableHeadCell: {
     flex: 1,
     fontSize: 10.5,
     fontWeight: '800',
-    color: '#6B7280',
+    color: C.textMeta,
     letterSpacing: 0.5,
   },
   tableBodyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 9,
+    paddingVertical: 10,
     paddingHorizontal: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: '#EEF3F0',
   },
-  tableBodyName: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  tableBodyVal: {
-    flex: 1,
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  statusPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-  },
-  statusPillText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
+  tableBodyName: { fontSize: 12.5, fontWeight: '700', color: C.textPrimary },
+  tableBodyVal: { flex: 1, fontSize: 12.5, fontWeight: '600', color: C.textBody, ...TABULAR },
+
+  statusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  statusPillText: { fontSize: 10.5, fontWeight: '800', ...TABULAR },
   pillGreen: { backgroundColor: '#ECFDF5' },
-  pillTextGreen: { color: '#059669' },
+  pillTextGreen: { color: C.emeraldDeep },
   pillRed: { backgroundColor: '#FEF2F2' },
-  pillTextRed: { color: '#DC2626' },
+  pillTextRed: { color: C.danger },
   pillAmber: { backgroundColor: '#FFFBEB' },
   pillTextAmber: { color: '#D97706' },
-  pillSlate: { backgroundColor: '#F3F4F6' },
-  pillTextSlate: { color: '#4B5563' },
+  pillSlate: { backgroundColor: '#F1F5F4' },
+  pillTextSlate: { color: C.textSecondary },
 
-  aiCard: {
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-  },
-  aiCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 4,
-  },
-  aiCardTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  aiCardBody: {
-    fontSize: 12.5,
-    color: '#334155',
-    lineHeight: 18,
-  },
+  aiCard: { borderRadius: 16, padding: 13, borderWidth: 1 },
+  aiCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 5 },
+  aiCardTitle: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  aiCardBody: { fontSize: 12.5, color: C.textBody, lineHeight: 19 },
 });
 
 export default ProgressScreen;

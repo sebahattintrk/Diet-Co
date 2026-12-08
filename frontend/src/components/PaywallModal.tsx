@@ -1,5 +1,4 @@
-// frontend/src/components/PaywallModal.tsx
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Modal,
   View,
@@ -15,7 +14,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import Purchases, { PurchasesPackage } from 'react-native-purchases';
+import Purchases, { PurchasesPackage, CustomerInfo } from 'react-native-purchases';
 
 import { api } from '@/api/client';
 import { useUserStore } from '@/store/userStore';
@@ -30,8 +29,17 @@ const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stde
 const PRIVACY_URL = 'https://dietcoapp.com/privacy.html';
 const MEDICAL_SOURCES_URL = 'https://fdc.nal.usda.gov/';
 
+function hasActiveProEntitlement(customerInfo: CustomerInfo | null | undefined): boolean {
+  if (!customerInfo?.entitlements?.active) return false;
+  return Boolean(
+    customerInfo.entitlements.active['diet_co_pro'] ||
+      customerInfo.entitlements.active['pro']
+  );
+}
+
 export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps) {
   const [loading, setLoading] = useState(false);
+  const [loadingOfferings, setLoadingOfferings] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [monthlyPackage, setMonthlyPackage] = useState<PurchasesPackage | null>(null);
 
@@ -40,7 +48,7 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
   const [couponCode, setCouponCode] = useState('');
   const [redeemingCoupon, setRedeemingCoupon] = useState(false);
   const [isDiscountApplied, setIsDiscountApplied] = useState(false);
-  
+
   // Kupon kodunu hafızada garanti tutan ref (state kaybını önler)
   const activeCouponRef = useRef<string>('');
 
@@ -48,49 +56,85 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
   const setUser = useUserStore((s: any) => s.setUser);
   const setPremium = useUserStore((s: any) => s.setPremium);
 
+  const loadOfferings = useCallback(async () => {
+    setLoadingOfferings(true);
+    try {
+      const offerings = await Purchases.getOfferings();
+      const pkg =
+        offerings.current?.availablePackages.find(
+          (p) => p.packageType === 'MONTHLY'
+        ) ||
+        offerings.current?.availablePackages[0] ||
+        null;
+      setMonthlyPackage(pkg);
+      return pkg;
+    } catch (e) {
+      console.log('Fiyat çekilemedi (Expo Go veya mağaza yapılandırması eksik):', e);
+      setMonthlyPackage(null);
+      return null;
+    } finally {
+      setLoadingOfferings(false);
+    }
+  }, []);
+
   // Paketleri Yükle
   useEffect(() => {
     if (visible) {
       setIsDiscountApplied(false);
       activeCouponRef.current = '';
-      (async () => {
-        try {
-          const offerings = await Purchases.getOfferings();
-          if (offerings.current && offerings.current.availablePackages.length > 0) {
-            const pkg =
-              offerings.current.availablePackages.find(
-                (p) => p.packageType === 'MONTHLY'
-              ) || offerings.current.availablePackages[0];
-            setMonthlyPackage(pkg);
-          }
-        } catch (e) {
-          console.log('Fiyat çekme atlandı (Expo Go veya Singleton):', e);
-        }
-      })();
+      loadOfferings();
     } else {
       setShowCouponInput(false);
       setCouponCode('');
     }
-  }, [visible]);
+  }, [visible, loadOfferings]);
 
   // Satın Alındığında Kupon Kullanımını Backend'e Kaydet
   const triggerRecordUsage = async () => {
     const currentCode = activeCouponRef.current;
-    if (currentCode) {
-      try {
-        console.log('Backend record-usage çağrılıyor:', currentCode);
-        await api.post('/api/coupon/record-usage', {
-          code: currentCode,
-          userId: user?.id,
-        });
-        console.log('✅ Kupon sayaç artırıldı:', currentCode);
-      } catch (err: any) {
-        console.log('Kupon kayıt hatası:', err?.response?.data || err.message);
-      }
+    if (!currentCode) return;
+
+    try {
+      await api.post('/api/coupon/record-usage', {
+        code: currentCode,
+        userId: user?.id,
+      });
+    } catch (err: any) {
+      console.log('Kupon kayıt hatası:', err?.response?.data || err.message);
     }
   };
 
-  // Satın Alma (RevenueCat / Fallback In-App Purchase)
+  // Mağaza yetkisi doğrulandıktan sonra uygulama durumunu güncelle
+  const finalizeProActivation = async (customerInfo: CustomerInfo) => {
+    if (typeof setPremium === 'function') {
+      setPremium(true);
+    }
+    if (user && typeof setUser === 'function') {
+      setUser({ ...user, isPro: true, is_premium: true });
+    }
+
+    try {
+      await api.post('/api/auth/sync-subscription', {
+        userId: user?.id,
+        originalAppUserId: customerInfo.originalAppUserId,
+        activeEntitlements: Object.keys(customerInfo.entitlements.active || {}),
+      });
+    } catch (_) {
+      // Backend senkronizasyonu opsiyonel/arka planda yürür; mağaza onayı esas alınır
+    }
+
+    await triggerRecordUsage();
+
+    try {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (_) {}
+
+    Alert.alert('Hoş Geldin! 🎉', 'DietCo PRO aboneliğin başarıyla aktif edildi.');
+    if (onSuccess) onSuccess();
+    onClose();
+  };
+
+  // Gerçek Mağaza Satın Alma Akışı (RevenueCat)
   const handlePurchase = async () => {
     setLoading(true);
     try {
@@ -98,41 +142,37 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
     } catch (_) {}
 
     try {
-      if (monthlyPackage) {
-        // Canlı App Store / TestFlight Ortamı
-        const { customerInfo } = await Purchases.purchasePackage(monthlyPackage);
-        await triggerRecordUsage();
+      const pkgToBuy = monthlyPackage || (await loadOfferings());
 
-        try {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch (_) {}
-        Alert.alert('Hoş Geldin! 🎉', 'DietCo PRO aboneliğin başarıyla aktif edildi.');
-        if (onSuccess) onSuccess();
-        onClose();
-      } else {
-        // Expo Go / Fallback Ortamı
-        await triggerRecordUsage();
-        try {
-          await api.post('/api/auth/upgrade', { userId: user?.id });
-        } catch (_) {}
-
-        try {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch (_) {}
-        Alert.alert('Hoş Geldin! 🎉', 'DietCo PRO aboneliğin başarıyla aktif edildi.');
-        if (onSuccess) onSuccess();
-        onClose();
+      if (!pkgToBuy) {
+        Alert.alert(
+          'Paket Yüklenemedi',
+          'Abonelik paketi şu an alınamıyor. Uygulamayı Expo Go yerine App Store / TestFlight veya geliştirme derlemesi üzerinden açtığından ve mağaza bağlantısının aktif olduğundan emin ol.'
+        );
+        return;
       }
+
+      const { customerInfo } = await Purchases.purchasePackage(pkgToBuy);
+
+      if (!hasActiveProEntitlement(customerInfo)) {
+        Alert.alert(
+          'Onay Bekleniyor',
+          'Ödeme işlemi tamamlandı ancak PRO yetkisi henüz aktif görünmüyor. "Geri Yükle" butonuna dokunarak tekrar kontrol edebilirsin.'
+        );
+        return;
+      }
+
+      await finalizeProActivation(customerInfo);
     } catch (e: any) {
-      if (!e.userCancelled) {
-        Alert.alert('Satın Alma Başarısız', e.message || 'Ödeme tamamlanamadı.');
+      if (!e?.userCancelled) {
+        Alert.alert('Satın Alma Başarısız', e?.message || 'Ödeme tamamlanamadı.');
       }
     } finally {
       setLoading(false);
     }
   };
 
-  // 🎯 Kupon Uygulama
+  // 🎯 Kupon Uygulama (Sadece indirim paketini/fiyat bilgisini uygular, ücretsiz PRO açmaz)
   const handleApplyCoupon = async () => {
     const codeToApply = couponCode.trim().toUpperCase();
     if (!codeToApply) {
@@ -146,7 +186,6 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
     } catch (_) {}
 
     try {
-      // Backend doğrulaması
       const res = await api.post('/api/coupon/apply-discount', {
         code: codeToApply,
         userId: user?.id,
@@ -157,7 +196,6 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
         setIsDiscountApplied(true);
         setShowCouponInput(false);
 
-        // RevenueCat indirimli paketi yüklemeye çalış
         try {
           const offerings = await Purchases.getOfferings();
           const discOffering = offerings.all['monthly_discount_99'];
@@ -165,14 +203,14 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
             setMonthlyPackage(discOffering.availablePackages[0]);
           }
         } catch (rcErr) {
-          console.log('RevenueCat offering fallback:', rcErr);
+          console.log('RevenueCat indirimli paket yüklenemedi:', rcErr);
         }
 
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (_) {}
 
-        Alert.alert('Kupon Uygulandı! 🎉', 'Özel %20 indirim uygulandı. 99,90 TL fiyatınız aktif!');
+        Alert.alert('Kupon Uygulandı! 🎉', 'Özel indirim kodun kaydedildi. Ödeme adımında geçerli paket fiyatını görebilirsin.');
       }
     } catch (err: any) {
       const msg = err?.response?.data?.error || 'Kupon uygulanamadı.';
@@ -187,7 +225,13 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
     setRestoring(true);
     try {
       const customerInfo = await Purchases.restorePurchases();
-      if (customerInfo.entitlements.active['diet_co_pro'] !== undefined || customerInfo.entitlements.active['pro'] !== undefined) {
+      if (hasActiveProEntitlement(customerInfo)) {
+        if (typeof setPremium === 'function') {
+          setPremium(true);
+        }
+        if (user && typeof setUser === 'function') {
+          setUser({ ...user, isPro: true, is_premium: true });
+        }
         Alert.alert('Başarılı', 'Aboneliğiniz başarıyla geri yüklendi!');
         if (onSuccess) onSuccess();
         onClose();
@@ -195,13 +239,13 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
         Alert.alert('Bulunamadı', 'Bu hesaba ait aktif bir PRO aboneliği bulunamadı.');
       }
     } catch (e: any) {
-      Alert.alert('Hata', 'Geri yükleme işlemi başarısız: ' + e.message);
+      Alert.alert('Hata', 'Geri yükleme işlemi başarısız: ' + (e?.message || 'Bilinmeyen hata'));
     } finally {
       setRestoring(false);
     }
   };
 
-  const displayPrice = isDiscountApplied ? '₺99,90' : (monthlyPackage?.product.priceString || '₺129,90');
+  const displayPrice = monthlyPackage?.product.priceString || (isDiscountApplied ? '₺99,90' : '₺129,90');
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -211,7 +255,7 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
       >
         <View style={styles.sheet}>
           <View style={styles.topRow}>
-            <TouchableOpacity onPress={handleRestore} disabled={restoring}>
+            <TouchableOpacity onPress={handleRestore} disabled={restoring || loading}>
               {restoring ? (
                 <ActivityIndicator size="small" color="#059669" />
               ) : (
@@ -248,22 +292,24 @@ export function PaywallModal({ visible, onClose, onSuccess }: PaywallModalProps)
                 {isDiscountApplied ? '₺129,90 / ay' : '₺229,90 / ay'}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
-                <Text style={styles.newPrice}>{displayPrice}</Text>
+                <Text style={styles.newPrice}>
+                  {loadingOfferings ? '...' : displayPrice}
+                </Text>
                 <Text style={styles.perMonth}>/ aylık</Text>
               </View>
             </View>
             <View style={[styles.discountTag, isDiscountApplied && { backgroundColor: '#059669' }]}>
               <Text style={styles.discountTagText}>
-                {isDiscountApplied ? `%20 KUPON UYGULANDI (${activeCouponRef.current})` : '%43 TASARRUF'}
+                {isDiscountApplied ? `KUPON AKTİF (${activeCouponRef.current})` : '%43 TASARRUF'}
               </Text>
             </View>
           </View>
 
           {/* Satın Al Butonu */}
           <TouchableOpacity
-            style={[styles.buyBtn, loading && { opacity: 0.7 }]}
+            style={[styles.buyBtn, (loading || loadingOfferings) && { opacity: 0.7 }]}
             onPress={handlePurchase}
-            disabled={loading}
+            disabled={loading || loadingOfferings}
             activeOpacity={0.85}
           >
             {loading ? (

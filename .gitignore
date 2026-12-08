@@ -1,20 +1,11 @@
 node_modules/
 .expo/
+.env
+.env.*
 dist/
-web-build/
-.env
-.env.local
+build/
+ios/build/
+ios/Pods/
+android/build/
 *.log
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# IDE
-.vscode/
-.idea/
-
-# OS
-*.swp
-.env
-node_modules
 .DS_Store
