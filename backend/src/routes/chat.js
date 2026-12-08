@@ -165,7 +165,8 @@ function sanitizeItems(rawItems) {
       if (cleanName.includes('/')) {
         const parenMatch = cleanName.match(/(\([^)]+\))$/);
         const firstPart = cleanName.split('/')[0].trim();
-        cleanName = parenMatch && !firstPart.includes('(') ? `${firstPart} ${parenMatch[1]}` : firstPart;
+        cleanName =
+          parenMatch && !firstPart.includes('(') ? `${firstPart} ${parenMatch[1]}` : firstPart;
       }
 
       return {
@@ -204,7 +205,7 @@ function buildMacroSummary(items) {
 }
 
 // ============================================================================
-// 4. ANA CHAT ENDPOINT'İ (checkLimit + gemini-3.8-flash Otomatik Analiz)
+// 4. ANA CHAT ENDPOINT'İ (checkLimit + gemini-3.8-flash Hızlı Otomatik Analiz)
 // ============================================================================
 router.post('/', checkLimit, async (req, res) => {
   const message = req.body?.message;
@@ -238,7 +239,7 @@ router.post('/', checkLimit, async (req, res) => {
     // 2. Doğrudan Gemini 3.8 Flash ile Otomatik Algılama ve Hesaplama
     try {
       const timeoutLimit = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('AI_TIMEOUT_15S')), 15000)
+        setTimeout(() => reject(new Error('AI_TIMEOUT_12S')), 12000)
       );
 
       const userProfileContext = [
@@ -272,12 +273,12 @@ Görev ve Kurallar:
 2. OTOMATİK BESİN VE MAKRO HESAPLAMA (is_food_log true ise):
    - Mesajdaki HER BİR yiyecek ve içeceği kendi başına tespit edip "items" dizisine ayrı ayrı ekle; hiçbirini atlama.
    - Olası klavye/yazım hatalarını bağlamdan otomatik düzelt.
-   - Pişirme yöntemini (haşlanmış, ızgara, kızartma, çiğ) ve Türk mutfağı porsiyon/ölçü birimlerini (gram, ml, adet, dilim, yemek kaşığı, tatlı kaşığı, su bardağı, çay bardağı, kase, porsiyon, kepçe, ölçek) dikkate alarak bilimsel standartlarda kalori (kcal), protein (g), karbonhidrat (g) ve yağ (g) değerlerini hassasça hesapla.
+   - Pişirme yöntemini ve Türk mutfağı porsiyon/ölçü birimlerini (gram, ml, adet, dilim, yemek kaşığı, tatlı kaşığı, su bardağı, çay bardağı, kase, porsiyon, kepçe, ölçek) dikkate alarak kalori (kcal), protein (g), karbonhidrat (g) ve yağ (g) değerlerini hassasça hesapla.
    - Besin isimlerini ASLA "/" işaretiyle gruplama; kullanıcının yazdığı tekil besin adını ve miktarını parantez içinde yaz.
 
 3. YANIT ("reply") FORMATI:
    - Öğün kaydında onay sorma, doğrudan kaydettiğini belirten kısa ve samimi bir not yaz (değerler arayüzde ayrıca görsel kartta gösterileceği için "reply" içinde uzun makro satırları tekrarına gerek yok).
-   - Soru/sohbet mesajlarında kısa, bilimsel ve motive edici yanıt ver.
+   - Soru/sohbet mesajlarında kısa, bilimsel ve motive edici yanıt ver (en fazla 3-4 cümle).
 
 Danışan Mesajı: "${message}"`;
 
@@ -286,6 +287,8 @@ Danışan Mesajı: "${message}"`;
         contents: prompt,
         config: {
           temperature: 0.2,
+          maxOutputTokens: 600,
+          thinkingConfig: { thinkingBudget: 0 },
           responseMimeType: 'application/json',
           responseSchema: CHAT_RESPONSE_SCHEMA,
         },
@@ -313,7 +316,7 @@ Danışan Mesajı: "${message}"`;
         macroSummary = buildMacroSummary(itemsToInsert);
       }
     } catch (err) {
-      console.error('⚠️ Gemini 3.8 Flash Hatası:', err.message);
+      console.error('⚠️ Gemini Flash Hatası:', err.message);
 
       if (updatedUserFromWeight) {
         reply = `Harika ${displayName}! Güncel kilonu ${u.weight_kg} kg olarak profiline işledim. Hedefine adım adım ilerliyorsun! 💪`;
@@ -322,49 +325,48 @@ Danışan Mesajı: "${message}"`;
       }
     }
 
-    // 3. Veritabanına Çoklu Öğün Kaydı
+    // 3. Veritabanına Paralel Çoklu Öğün Kaydı + Sohbet Geçmişi Kaydı
+    const dbTasks = [];
+
     if (itemsToInsert.length > 0) {
       for (const item of itemsToInsert) {
-        try {
-          await db.query(
-            `
-            INSERT INTO food_logs (
-              user_id, food_name, calories, protein_g, carbs_g, fats_g, log_date, created_at
+        dbTasks.push(
+          db
+            .query(
+              `INSERT INTO food_logs (
+                user_id, food_name, calories, protein_g, carbs_g, fats_g, log_date, created_at
+              )
+              VALUES ($1, $2, $3, $4, $5, $6, $7::date, NOW())`,
+              [
+                targetUserId,
+                item.food_name || 'Öğün',
+                Math.round(item.calories || 0),
+                parseFloat(item.protein_g || 0),
+                parseFloat(item.carbs_g || 0),
+                parseFloat(item.fats_g || 0),
+                logDateStr,
+              ]
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7::date, NOW())
-          `,
-            [
-              targetUserId,
-              item.food_name || 'Öğün',
-              Math.round(item.calories || 0),
-              parseFloat(item.protein_g || 0),
-              parseFloat(item.carbs_g || 0),
-              parseFloat(item.fats_g || 0),
-              logDateStr,
-            ]
-          );
-          console.log(`✅ [food_logs INSERT BAŞARILI]: ${item.food_name} (${item.calories} kcal)`);
-        } catch (dbErr) {
-          console.error(`🚨 [food_logs INSERT Hatası]:`, dbErr.message);
-        }
+            .catch((dbErr) => {
+              console.error(`🚨 [food_logs INSERT Hatası]:`, dbErr.message);
+            })
+        );
       }
     }
 
-    // 4. Sohbet Geçmişini Kaydet (checkLimit sayımı için zorunlu)
-    await db
-      .query(
-        `INSERT INTO chat_messages (user_id, message, sender, created_at) VALUES ($1, $2, 'user', NOW())`,
-        [targetUserId, message.trim()]
-      )
-      .catch(() => {});
-    await db
-      .query(
-        `INSERT INTO chat_messages (user_id, message, sender, created_at) VALUES ($1, $2, 'model', NOW())`,
-        [targetUserId, reply]
-      )
-      .catch(() => {});
+    dbTasks.push(
+      db
+        .query(
+          `INSERT INTO chat_messages (user_id, message, sender, created_at)
+           VALUES ($1, $2, 'user', NOW()), ($1, $3, 'model', NOW())`,
+          [targetUserId, message.trim(), reply]
+        )
+        .catch(() => {})
+    );
 
-    // 5. Frontend Yanıtı
+    await Promise.all(dbTasks);
+
+    // 4. Frontend Yanıtı
     return res.status(200).json({
       reply,
       loggedItem,

@@ -13,8 +13,8 @@ function calculateNutritionMetrics(user) {
   const workoutDays = user.workout_days_per_week ?? 0;
   const workLevel = user.work_activity_level || 'sedentary';
 
-  let bmr = (10 * weight) + (6.25 * height) - (5 * age);
-  bmr += (gender === 'female' ? -161 : 5);
+  let bmr = 10 * weight + 6.25 * height - 5 * age;
+  bmr += gender === 'female' ? -161 : 5;
 
   let multiplier = 1.2;
   if (workoutDays >= 1 && workoutDays <= 2) multiplier = 1.375;
@@ -36,7 +36,7 @@ function calculateNutritionMetrics(user) {
 
   const targetProtein = Math.round(weight * 1.8);
   const targetFats = Math.round((targetCalories * 0.25) / 9);
-  const targetCarbs = Math.round((targetCalories - (targetProtein * 4) - (targetFats * 9)) / 4);
+  const targetCarbs = Math.round((targetCalories - targetProtein * 4 - targetFats * 9) / 4);
 
   return {
     age,
@@ -56,10 +56,11 @@ function calculateNutritionMetrics(user) {
 
 async function updateUserWeight(userId, newWeight) {
   try {
-    const userRes = await db.query(`
-      SELECT *, EXTRACT(YEAR FROM AGE(CURRENT_DATE, birth_date))::INT AS calculated_age
-      FROM users WHERE id = $1;
-    `, [userId]);
+    const userRes = await db.query(
+      `SELECT *, EXTRACT(YEAR FROM AGE(CURRENT_DATE, birth_date))::INT AS calculated_age
+       FROM users WHERE id = $1;`,
+      [userId]
+    );
 
     const user = userRes.rows[0];
     if (!user) return null;
@@ -89,32 +90,34 @@ async function updateUserWeight(userId, newWeight) {
     ]);
 
     try {
-      await db.query(`
-        INSERT INTO daily_logs (user_id, log_date, weight_kg)
-        VALUES ($1, CURRENT_DATE, $2)
-        ON CONFLICT (user_id, log_date)
-        DO UPDATE SET weight_kg = EXCLUDED.weight_kg;
-      `, [userId, newWeight]);
+      await db.query(
+        `INSERT INTO daily_logs (user_id, log_date, weight_kg)
+         VALUES ($1, CURRENT_DATE, $2)
+         ON CONFLICT (user_id, log_date)
+         DO UPDATE SET weight_kg = EXCLUDED.weight_kg;`,
+        [userId, newWeight]
+      );
     } catch (_) {}
 
     return result.rows[0];
   } catch (err) {
-    console.error("Kilo güncelleme hatası:", err);
+    console.error('Kilo güncelleme hatası:', err);
     return null;
   }
 }
 
 async function buildDynamicCoachPrompt(userId) {
-  const res = await db.query(`
-    SELECT 
+  const res = await db.query(
+    `SELECT 
       *,
       EXTRACT(YEAR FROM AGE(CURRENT_DATE, birth_date))::INT AS calculated_age
     FROM users 
-    WHERE id = $1;
-  `, [userId]);
+    WHERE id = $1;`,
+    [userId]
+  );
 
   const user = res.rows[0];
-  if (!user) return "Sen profesyonel bir fitness koçusun.";
+  if (!user) return 'Sen profesyonel bir fitness koçusun.';
 
   const metrics = calculateNutritionMetrics(user);
 
@@ -152,11 +155,15 @@ async function generateChatResponse(userId, userMessage, conversationHistory = [
   const validHistory = [];
   let lastRole = '';
 
-  for (const msg of conversationHistory) {
+  const recentHistory = Array.isArray(conversationHistory)
+    ? conversationHistory.slice(-6)
+    : [];
+
+  for (const msg of recentHistory) {
     const text = msg.text || msg.content || msg.message || '';
     if (!text.trim()) continue;
 
-    const role = (msg.sender === 'user' || msg.role === 'user') ? 'user' : 'model';
+    const role = msg.sender === 'user' || msg.role === 'user' ? 'user' : 'model';
     if (role !== lastRole) {
       validHistory.push({ role, parts: [{ text }] });
       lastRole = role;
@@ -167,15 +174,16 @@ async function generateChatResponse(userId, userMessage, conversationHistory = [
     validHistory.shift();
   }
 
-  let replyText = "";
+  let replyText = '';
 
   try {
     const chat = model.startChat({ history: validHistory });
     const result = await chat.sendMessage(userMessage);
     replyText = result.response.text();
   } catch (aiErr) {
-    console.error("Gemini AI İstek Hatası:", aiErr.message);
-    replyText = "Kilonuz sisteme kaydedildi ve hedefleriniz revize edildi. Hedefimize odaklanarak devam ediyoruz! 💪";
+    console.error('Gemini AI İstek Hatası:', aiErr.message);
+    replyText =
+      'Kilonuz sisteme kaydedildi ve hedefleriniz revize edildi. Hedefimize odaklanarak devam ediyoruz! 💪';
   }
 
   const weightMatch = replyText.match(/\[GUNCEL_KILO:\s*([\d\.]+)\]/i);

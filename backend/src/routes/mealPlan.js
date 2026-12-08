@@ -9,7 +9,16 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const RECENT_NAMES_TO_EXCLUDE = 16;
 
-// backend/src/routes/mealPlan.js
+// Aynı kullanıcı için eşzamanlı mükerrer plan üretimini engelleyen kilit
+const inFlightPlans = new Map();
+
+function getIstanbulTodayStr() {
+  // Türkiye saatiyle garantili YYYY-MM-DD (UTC+3)
+  const now = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  return now.toISOString().split('T')[0];
+}
+
+// GET /api/meal-plan/:userId
 router.get('/:userId', async (req, res) => {
   const { userId } = req.params;
   const targetUserId = Number(userId) || 1;
@@ -41,20 +50,26 @@ router.get('/:userId', async (req, res) => {
       });
     }
 
-    const dateRes = await db.query(
-      "SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul')::date AS today"
-    );
-    const today = dateRes.rows[0].today;
+    const todayStr = getIstanbulTodayStr();
 
     let planRes = await db.query(
-      'SELECT * FROM meal_plans WHERE user_id = $1 AND plan_date = $2 ORDER BY id DESC LIMIT 1',
-      [targetUserId, today]
+      'SELECT * FROM meal_plans WHERE user_id = $1 AND plan_date = $2::date ORDER BY id DESC LIMIT 1',
+      [targetUserId, todayStr]
     );
 
     let planData;
     if (planRes.rows.length === 0) {
-      console.log(`\n📅 [YENİ PLAN]: ${user.name || targetUserId} için ${today} tarihi AI beslenme planı üretiliyor...\n`);
-      planData = await generatePlan(user);
+      const lockKey = `${targetUserId}_${todayStr}`;
+      if (inFlightPlans.has(lockKey)) {
+        planData = await inFlightPlans.get(lockKey);
+      } else {
+        console.log(`\n📅 [YENİ PLAN]: ${user.name || targetUserId} için ${todayStr} tarihi AI beslenme planı üretiliyor...\n`);
+        const promise = generatePlan(user, todayStr).finally(() => {
+          inFlightPlans.delete(lockKey);
+        });
+        inFlightPlans.set(lockKey, promise);
+        planData = await promise;
+      }
     } else {
       planData = planRes.rows[0];
     }
@@ -92,8 +107,9 @@ router.post('/:userId/custom-slot', async (req, res, next) => {
       });
     }
 
-    let planRow = await getTodayPlan(userId);
-    if (!planRow) planRow = await generatePlan(user);
+    const todayStr = getIstanbulTodayStr();
+    let planRow = await getTodayPlan(userId, todayStr);
+    if (!planRow) planRow = await generatePlan(user, todayStr);
 
     const slotShare = { breakfast: 0.25, lunch: 0.32, dinner: 0.33, snack: 0.10 };
     const targetKcal = Math.round((user.calorie_target || 2500) * (slotShare[slot] || 0.25));
@@ -150,9 +166,9 @@ SADECE aşağıdaki JSON formatında geçerli bir JSON döndür:
     const updateRes = await db.query(
       `UPDATE meal_plans
        SET ${slot}_snapshot = $1
-       WHERE user_id = $2 AND plan_date = CURRENT_DATE
+       WHERE user_id = $2 AND plan_date = $3::date
        RETURNING *`,
-      [snapshot, userId]
+      [snapshot, userId, todayStr]
     );
 
     return res.json(serializePlan(user, updateRes.rows[0]));
@@ -170,13 +186,14 @@ router.patch('/:userId/meal', async (req, res, next) => {
     if (!SLOTS.includes(slot)) return res.status(400).json({ error: 'invalid_slot' });
     if (typeof done !== 'boolean') return res.status(400).json({ error: 'invalid_done' });
 
+    const todayStr = getIstanbulTodayStr();
     const column = `${slot}_done`;
     const r = await db.query(
       `UPDATE meal_plans
           SET ${column} = $1
-        WHERE user_id = $2 AND plan_date = CURRENT_DATE
+        WHERE user_id = $2 AND plan_date = $3::date
         RETURNING *`,
-      [done, userId]
+      [done, userId, todayStr]
     );
     if (r.rows.length === 0) return res.status(404).json({ error: 'plan_not_found' });
 
@@ -190,35 +207,40 @@ router.patch('/:userId/meal', async (req, res, next) => {
 
     await db.query(
       `INSERT INTO daily_logs (user_id, log_date, calories_eaten, protein_eaten)
-       VALUES ($1, CURRENT_DATE, GREATEST(0, $2), GREATEST(0, $3))
+       VALUES ($1, $2::date, GREATEST(0, $3), GREATEST(0, $4))
        ON CONFLICT (user_id, log_date)
        DO UPDATE SET 
-         calories_eaten = GREATEST(0, daily_logs.calories_eaten + $2),
-         protein_eaten = GREATEST(0, daily_logs.protein_eaten + $3);`,
-      [userId, calDiff, proDiff]
+         calories_eaten = GREATEST(0, daily_logs.calories_eaten + $3),
+         protein_eaten = GREATEST(0, daily_logs.protein_eaten + $4);`,
+      [userId, todayStr, calDiff, proDiff]
     );
 
     res.json({ slot, done, calDiff, proDiff });
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 });
 
-async function getTodayPlan(userId) {
+async function getTodayPlan(userId, todayStr = getIstanbulTodayStr()) {
   const r = await db.query(
-    `SELECT * FROM meal_plans WHERE user_id = $1 AND plan_date = CURRENT_DATE`,
-    [userId]
+    `SELECT * FROM meal_plans WHERE user_id = $1 AND plan_date = $2::date ORDER BY id DESC LIMIT 1`,
+    [userId, todayStr]
   );
   return r.rows[0] || null;
 }
 
-async function generatePlan(user) {
+async function generatePlan(user, todayStr = getIstanbulTodayStr()) {
   const exclude = await recentMealNames(user.id, RECENT_NAMES_TO_EXCLUDE);
-  
-  // ⚡ HIZ OPTİMİZASYONU: Kullanıcıyı asla beyaz ekranda dakikalarca bekletme
-  // 4 saniyeden uzun sürerse beklemeden anında zengin fallback planını dön
+
   let aiMeals;
   try {
-    const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
-    aiMeals = await Promise.race([generateMeals({ user, excludeNames: exclude }), timeoutPromise]);
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('timeout')), 5000)
+    );
+    aiMeals = await Promise.race([
+      generateMeals({ user, excludeNames: exclude }),
+      timeoutPromise,
+    ]);
   } catch (e) {
     const { generateFallbackMeals } = require('../services/mealGenerator');
     aiMeals = generateFallbackMeals(user);
@@ -238,7 +260,7 @@ async function generatePlan(user) {
         user_id, plan_date,
         breakfast_id, lunch_id, dinner_id, snack_id,
         breakfast_snapshot, lunch_snapshot, dinner_snapshot, snack_snapshot
-     ) VALUES ($1, CURRENT_DATE, $2, $3, $4, $5, $6, $7, $8, $9)
+     ) VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10)
      ON CONFLICT (user_id, plan_date) DO UPDATE SET
        breakfast_snapshot = EXCLUDED.breakfast_snapshot,
        lunch_snapshot     = EXCLUDED.lunch_snapshot,
@@ -247,27 +269,35 @@ async function generatePlan(user) {
      RETURNING *`,
     [
       user.id,
-      idsBySlot.breakfast, idsBySlot.lunch, idsBySlot.dinner, idsBySlot.snack,
-      bySlot.breakfast ?? null, bySlot.lunch ?? null, bySlot.dinner ?? null, bySlot.snack ?? null,
+      todayStr,
+      idsBySlot.breakfast,
+      idsBySlot.lunch,
+      idsBySlot.dinner,
+      idsBySlot.snack,
+      bySlot.breakfast ?? null,
+      bySlot.lunch ?? null,
+      bySlot.dinner ?? null,
+      bySlot.snack ?? null,
     ]
   );
   return r.rows[0];
 }
 
 async function recentMealNames(userId, limit) {
+  const todayStr = getIstanbulTodayStr();
   const r = await db.query(
     `SELECT DISTINCT name FROM (
         SELECT COALESCE(mp.breakfast_snapshot->>'name', '') AS name
-          FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= CURRENT_DATE - INTERVAL '14 days'
+          FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= $2::date - INTERVAL '14 days'
         UNION
-        SELECT COALESCE(mp.lunch_snapshot->>'name', '') FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= CURRENT_DATE - INTERVAL '14 days'
+        SELECT COALESCE(mp.lunch_snapshot->>'name', '') FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= $2::date - INTERVAL '14 days'
         UNION
-        SELECT COALESCE(mp.dinner_snapshot->>'name', '') FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= CURRENT_DATE - INTERVAL '14 days'
+        SELECT COALESCE(mp.dinner_snapshot->>'name', '') FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= $2::date - INTERVAL '14 days'
         UNION
-        SELECT COALESCE(mp.snack_snapshot->>'name', '') FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= CURRENT_DATE - INTERVAL '14 days'
+        SELECT COALESCE(mp.snack_snapshot->>'name', '') FROM meal_plans mp WHERE mp.user_id = $1 AND mp.plan_date >= $2::date - INTERVAL '14 days'
      ) t WHERE name IS NOT NULL AND name <> ''
-     ORDER BY name LIMIT $2`,
-    [userId, limit]
+     ORDER BY name LIMIT $3`,
+    [userId, todayStr, limit]
   );
   return r.rows.map((row) => row.name);
 }
@@ -285,9 +315,9 @@ function mealToSnapshot(m, source) {
     tags: m.tags || [],
     image_url: null,
     serving_size_g: m.serving_size_g ?? null,
-    prep_time_min:  m.prep_time_min ?? null,
-    ingredients:    m.ingredients ?? [],
-    rationale:      m.rationale ?? null,
+    prep_time_min: m.prep_time_min ?? null,
+    ingredients: m.ingredients ?? [],
+    rationale: m.rationale ?? null,
     source,
   };
 }
@@ -295,51 +325,49 @@ function mealToSnapshot(m, source) {
 function totalsFor(meals) {
   return meals.reduce(
     (acc, m) => ({
-      calories: acc.calories + Number(m.calories  || 0),
-      protein:  acc.protein  + Number(m.protein_g || 0),
-      carbs:    acc.carbs    + Number(m.carbs_g   || 0),
-      fats:     acc.fats     + Number(m.fats_g    || 0),
+      calories: acc.calories + Number(m.calories || 0),
+      protein: acc.protein + Number(m.protein_g || 0),
+      carbs: acc.carbs + Number(m.carbs_g || 0),
+      fats: acc.fats + Number(m.fats_g || 0),
     }),
     { calories: 0, protein: 0, carbs: 0, fats: 0 }
   );
 }
 
 function serializePlan(user, planRow) {
-  const meals = SLOTS
-    .map((slot) => {
-      const snap = planRow[`${slot}_snapshot`];
-      const done = !!planRow[`${slot}_done`];
-      const id   = planRow[`${slot}_id`];
-      if (!snap) return null;
-      const effectiveId = id != null ? id : -(planRow.id * 10 + SLOTS.indexOf(slot));
-      return {
-        slot,
-        id: effectiveId,
-        category: snap.category,
-        name: snap.name,
-        description: snap.description,
-        calories: snap.calories,
-        protein_g: snap.protein_g,
-        carbs_g:   snap.carbs_g,
-        fats_g:    snap.fats_g,
-        image_url: snap.image_url || '',
-        tags: snap.tags || [],
-        serving_size_g: snap.serving_size_g ?? null,
-        prep_time_min:  snap.prep_time_min  ?? null,
-        ingredients:    Array.isArray(snap.ingredients) ? snap.ingredients : [],
-        rationale:      snap.rationale ?? null,
-        done,
-      };
-    })
-    .filter(Boolean);
+  const meals = SLOTS.map((slot) => {
+    const snap = planRow[`${slot}_snapshot`];
+    const done = !!planRow[`${slot}_done`];
+    const id = planRow[`${slot}_id`];
+    if (!snap) return null;
+    const effectiveId = id != null ? id : -(planRow.id * 10 + SLOTS.indexOf(slot));
+    return {
+      slot,
+      id: effectiveId,
+      category: snap.category,
+      name: snap.name,
+      description: snap.description,
+      calories: snap.calories,
+      protein_g: snap.protein_g,
+      carbs_g: snap.carbs_g,
+      fats_g: snap.fats_g,
+      image_url: snap.image_url || '',
+      tags: snap.tags || [],
+      serving_size_g: snap.serving_size_g ?? null,
+      prep_time_min: snap.prep_time_min ?? null,
+      ingredients: Array.isArray(snap.ingredients) ? snap.ingredients : [],
+      rationale: snap.rationale ?? null,
+      done,
+    };
+  }).filter(Boolean);
 
   return {
     date: planRow.plan_date,
     targets: {
       calories: user.calorie_target,
-      protein:  user.protein_target,
-      carbs:    user.carbs_target,
-      fats:     user.fats_target,
+      protein: user.protein_target,
+      carbs: user.carbs_target,
+      fats: user.fats_target,
     },
     totals: totalsFor(meals),
     meals,
