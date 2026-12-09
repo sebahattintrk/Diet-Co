@@ -5,7 +5,7 @@ const db = require('../db');
 
 router.post('/add', async (req, res) => {
   const userId = Number(req.body?.userId);
-  const amount = Number(req.body?.amount) || 250;
+  const amount = Number(req.body?.amount) || 200;
 
   if (!userId) {
     return res.status(400).json({ error: 'userId gerekli' });

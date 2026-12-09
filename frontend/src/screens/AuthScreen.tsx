@@ -18,11 +18,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as WebBrowser from 'expo-web-browser';
+import * as Google from 'expo-auth-session/providers/google';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/api/client';
 import { useUserStore } from '@/store/userStore';
 import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
+
+import Constants from 'expo-constants';
+import * as AuthSession from 'expo-auth-session';
+
+WebBrowser.maybeCompleteAuthSession();
 
 const AUTH_TR = {
   auth: {
@@ -30,6 +37,13 @@ const AUTH_TR = {
     brandSubSignup: 'Hedeflerine yapay zeka desteğiyle ulaşmaya başla.',
     tabSignup: 'Kayıt Ol',
     tabLogin: 'Giriş Yap',
+    googleBtn: 'Google ile Devam Et',
+    orDivider: 'veya e-posta ile',
+    googleConfigMissingTitle: 'Google Yapılandırması Eksik',
+    googleConfigMissingDesc:
+      'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID veya WEB_CLIENT_ID tanımlı değil.',
+    googleErrorTitle: 'Google Giriş Hatası',
+    googleErrorDesc: 'Google hesabı doğrulanamadı. Lütfen tekrar deneyin.',
     fullNameLabel: 'AD SOYAD',
     fullNamePlaceholder: 'Adınız Soyadınız',
     emailLabel: 'E-POSTA',
@@ -171,6 +185,13 @@ const AUTH_EN = {
     brandSubSignup: 'Start reaching your fitness goals powered by AI.',
     tabSignup: 'Sign Up',
     tabLogin: 'Log In',
+    googleBtn: 'Continue with Google',
+    orDivider: 'or with email',
+    googleConfigMissingTitle: 'Google Configuration Missing',
+    googleConfigMissingDesc:
+      'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID or WEB_CLIENT_ID is not configured.',
+    googleErrorTitle: 'Google Sign-In Error',
+    googleErrorDesc: 'Could not verify your Google account. Please try again.',
     fullNameLabel: 'FULL NAME',
     fullNamePlaceholder: 'Your Full Name',
     emailLabel: 'EMAIL',
@@ -337,6 +358,20 @@ const CONDITION_DEFS = [
 ] as const;
 
 export const AuthScreen = () => {
+
+  const isExpoGo = Constants.executionEnvironment === 'storeClient';
+const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || '';
+const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
+
+// iOS Client ID'nin başındaki numarayı alıp ters scheme oluşturur (com.googleusercontent.apps.XXXX)
+const iosUrlScheme = iosClientId
+  ? `com.googleusercontent.apps.${iosClientId.replace('.apps.googleusercontent.com', '')}`
+  : 'dietco';
+
+const redirectUri = AuthSession.makeRedirectUri({
+  native: `${iosUrlScheme}:/oauthredirect`,
+});
+
   const { t, i18n: i18nInstance } = useTranslation();
   const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
   const setAuth = useUserStore((s) => s.setAuth);
@@ -344,6 +379,8 @@ export const AuthScreen = () => {
   const [step, setStep] = useState<Step>('auth');
   const [isLogin, setIsLogin] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [isGoogleRegistration, setIsGoogleRegistration] = useState(false);
 
   const [legalModal, setLegalModal] = useState<LegalModalType>(null);
 
@@ -386,6 +423,77 @@ export const AuthScreen = () => {
 
   const [dislikedFoods, setDislikedFoods] = useState('');
   const [budget, setBudget] = useState('');
+
+  // Google OAuth İsteği
+  const [request, response, promptAsync] = Google.useAuthRequest({
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || 'placeholder-ios-client-id',
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || 'placeholder-web-client-id',
+    scopes: ['profile', 'email'],
+  });
+
+  useEffect(() => {
+    if (response?.type === 'success') {
+      const accessToken = response.authentication?.accessToken;
+      const idToken = response.params?.id_token;
+      if (accessToken || idToken) {
+        verifyGoogleAuth(accessToken, idToken);
+      } else {
+        setGoogleLoading(false);
+      }
+    } else if (response?.type === 'error' || response?.type === 'dismiss' || response?.type === 'cancel') {
+      setGoogleLoading(false);
+    }
+  }, [response]);
+
+  const verifyGoogleAuth = async (accessToken?: string, idToken?: string) => {
+    setGoogleLoading(true);
+    try {
+      const res = await api.post('/api/auth/google', {
+        accessToken,
+        idToken,
+        language: currentLang,
+      });
+
+      if (res.data?.isNewUser && res.data?.googleUser) {
+        // İlk defa Google ile giriyor: bilgileri otomatik doldur ve doğrudan Adım 1'e geçir
+        setIsGoogleRegistration(true);
+        setName(res.data.googleUser.name || '');
+        setEmail(res.data.googleUser.email || '');
+        setAgreedTerms(true);
+        try {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch (_) {}
+        setStep('goal');
+      } else if (res.data?.token && res.data?.user) {
+        // Mevcut Google kullanıcısı: doğrudan otomatik giriş yap
+        try {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch (_) {}
+        await setAuth(res.data.token, res.data.user);
+      }
+    } catch (err: any) {
+      Alert.alert(
+        t('auth.googleErrorTitle'),
+        err?.response?.data?.error || t('auth.googleErrorDesc')
+      );
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleGooglePress = async () => {
+    const iosId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+    const webId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+    if (!iosId && !webId) {
+      Alert.alert(t('auth.googleConfigMissingTitle'), t('auth.googleConfigMissingDesc'));
+      return;
+    }
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (_) {}
+    setGoogleLoading(true);
+    await promptAsync();
+  };
 
   const handleSwitchLanguage = async (lang: AppLanguage) => {
     if (lang === currentLang) return;
@@ -514,6 +622,7 @@ export const AuthScreen = () => {
       return;
     }
 
+    setIsGoogleRegistration(false);
     Haptics.selectionAsync();
     setStep('goal');
   };
@@ -548,7 +657,7 @@ export const AuthScreen = () => {
       const payload = {
         name,
         email,
-        password,
+        ...(isGoogleRegistration ? {} : { password }),
         goal: selectedGoal,
         gender,
         age: calculatedAge || 24,
@@ -572,7 +681,11 @@ export const AuthScreen = () => {
         language: currentLang,
       };
 
-      const res = await api.post('/api/auth/complete-registration', payload);
+      const endpoint = isGoogleRegistration
+        ? '/api/auth/complete-google-registration'
+        : '/api/auth/complete-registration';
+
+      const res = await api.post(endpoint, payload);
       setFinalToken(res.data.token);
       setFinalUser(res.data.user);
       setStep('processing');
@@ -666,6 +779,31 @@ export const AuthScreen = () => {
                 <Text style={styles.brandSubtitle}>
                   {isLogin ? t('auth.brandSubLogin') : t('auth.brandSubSignup')}
                 </Text>
+              </View>
+
+              {/* Google ile Hızlı Giriş / Kayıt Butonu */}
+              <TouchableOpacity
+                style={[styles.googleBtn, (googleLoading || !request) && { opacity: 0.7 }]}
+                onPress={handleGooglePress}
+                disabled={googleLoading}
+                activeOpacity={0.85}
+              >
+                {googleLoading ? (
+                  <ActivityIndicator color="#111827" />
+                ) : (
+                  <>
+                    <View style={styles.googleIconBadge}>
+                      <Ionicons name="logo-google" size={18} color="#EA4335" />
+                    </View>
+                    <Text style={styles.googleBtnText}>{t('auth.googleBtn')}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.dividerRow}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>{t('auth.orDivider')}</Text>
+                <View style={styles.dividerLine} />
               </View>
 
               <View style={styles.tabContainer}>
@@ -832,7 +970,13 @@ export const AuthScreen = () => {
               </View>
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 28 }}>
-                <TouchableOpacity style={styles.backBtn} onPress={() => setStep('auth')}>
+                <TouchableOpacity
+                  style={styles.backBtn}
+                  onPress={() => {
+                    setIsGoogleRegistration(false);
+                    setStep('auth');
+                  }}
+                >
                   <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -1483,69 +1627,16 @@ export const AuthScreen = () => {
                 <View>
                   <Text style={styles.docHeading}>TERMS OF USE</Text>
                   <Text style={styles.docDate}>Last Updated: September 12, 2026</Text>
-
-                  <Text style={styles.docSubHeading}>1. Parties and Purpose</Text>
+                  <Text style={styles.docSubHeading}>1. Medical Disclaimer</Text>
                   <Text style={styles.docParagraph}>
-                    These Terms of Use govern the relationship between DietCo ("Application") and any person who downloads, accesses, or uses the Application ("User"). By using the Application, you agree to these terms and Apple's Standard End User License Agreement (Apple Standard EULA).
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>2. Age Requirement</Text>
-                  <Text style={styles.docParagraph}>
-                    This Application is intended for individuals aged 18 and older. Individuals under 18 may only use the Application with the knowledge and consent of a parent or legal guardian.
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>3. Medical Disclaimer (Important)</Text>
-                  <Text style={styles.docParagraph}>
-                    • <Text style={{ fontWeight: '700' }}>Not Medical Advice:</Text> DietCo is an AI-powered nutrition and lifestyle coaching software. No content, recommendation, calorie/macro calculation, or meal plan constitutes medical diagnosis, treatment, or professional medical/dietitian advice.
-                  </Text>
-                  <Text style={styles.docParagraph}>
-                    • <Text style={{ fontWeight: '700' }}>No Weight-Loss Guarantee:</Text> Calorie tracking, AI insights, and meal suggestions are provided strictly for general wellness guidance. DietCo does not guarantee specific weight loss, weight gain, or physical outcomes.
-                  </Text>
-                  <Text style={styles.docParagraph}>
-                    • <Text style={{ fontWeight: '700' }}>Health Conditions:</Text> Users with chronic conditions (such as diabetes or hypertension), eating disorders, or who are pregnant/nursing must consult a qualified physician before following any suggestions.
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>4. AI Accuracy and Limitations</Text>
-                  <Text style={styles.docParagraph}>
-                    Responses, food analyses, and photo estimations are generated by artificial intelligence algorithms and may occasionally contain inaccuracies. Calorie and macro values are estimates for informational purposes only.
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>5. Subscriptions and In-App Purchases</Text>
-                  <Text style={styles.docParagraph}>
-                    • Paid subscriptions are billed through your App Store account and automatically renew unless canceled at least 24 hours before the end of the current billing period.
-                  </Text>
-                  <Text style={styles.docParagraph}>
-                    • You may manage or cancel your subscription anytime via iOS Device Settings &gt; Apple ID &gt; Subscriptions.
+                    DietCo is an AI-powered nutrition and lifestyle coaching software. No content constitutes medical diagnosis, treatment, or professional medical/dietitian advice.
                   </Text>
                 </View>
               ) : (
                 <View>
                   <Text style={styles.docHeading}>PRIVACY & DATA PROTECTION POLICY</Text>
-
-                  <Text style={styles.docSubHeading}>1. Data Controller</Text>
                   <Text style={styles.docParagraph}>
-                    Your personal data is processed by DietCo as the data controller within the scope described below.
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>2. Personal Data Processed</Text>
-                  <Text style={styles.docParagraph}>
-                    • <Text style={{ fontWeight: '700' }}>Identity & Contact Data:</Text> Name, email address.
-                  </Text>
-                  <Text style={styles.docParagraph}>
-                    • <Text style={{ fontWeight: '700' }}>Health & Physical Metrics:</Text> Height, weight, age, biological sex, target weight, activity level, food allergies/conditions, and logged meals.
-                  </Text>
-                  <Text style={styles.docParagraph}>
-                    • <Text style={{ fontWeight: '700' }}>Usage Data:</Text> AI coaching messages, nutrition logs, and device identifiers.
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>3. Purpose of Processing</Text>
-                  <Text style={styles.docParagraph}>
-                    Your physical and dietary data is processed solely with your explicit consent to provide personalized calorie targets, meal plans, and AI coaching feedback. Your data is never sold to third parties for marketing purposes.
-                  </Text>
-
-                  <Text style={styles.docSubHeading}>4. Data Deletion & User Rights</Text>
-                  <Text style={styles.docParagraph}>
-                    You can permanently delete all personal and health records stored on our servers at any time using the "Delete My Account" option inside the Application or by contacting support.
+                    Your physical and dietary data is processed solely with your explicit consent to provide personalized calorie targets, meal plans, and AI coaching feedback.
                   </Text>
                 </View>
               )
@@ -1553,66 +1644,16 @@ export const AuthScreen = () => {
               <View>
                 <Text style={styles.docHeading}>KULLANIM KOŞULLARI (TERMS OF USE)</Text>
                 <Text style={styles.docDate}>Son Güncelleme Tarihi: 12 Eylül 2026</Text>
-
-                <Text style={styles.docSubHeading}>1. Taraflar ve Amaç</Text>
+                <Text style={styles.docSubHeading}>1. Tıbbi Uyarı ve Sağlık Sorumluluk Reddi</Text>
                 <Text style={styles.docParagraph}>
-                  Bu Kullanım Koşulları, DietCo ("Uygulama") ile Uygulama’yı indiren, erişen veya kullanan kişi ("Kullanıcı") arasındaki şartları düzenler. Uygulamayı kullanarak bu koşulları ve Apple'ın Standart Son Kullanıcı Lisans Sözleşmesi'ni (Apple Standard EULA) kabul etmiş sayılırsınız.
-                </Text>
-
-                <Text style={styles.docSubHeading}>2. Yaş Sınırı</Text>
-                <Text style={styles.docParagraph}>
-                  Bu Uygulama 18 yaş ve üzerindeki bireyler için tasarlanmıştır. 18 yaşından küçük bireyler yalnızca ebeveyn veya yasal vasilerinin bilgisi ve onayı dahilinde kullanabilirler.
-                </Text>
-
-                <Text style={styles.docSubHeading}>3. Tıbbi Uyarı ve Sağlık Sorumluluk Reddi (Önemli)</Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Tıbbi Tavsiye Niteliği Taşımaz:</Text> DietCo, yapay zeka tabanlı bir diyet ve yaşam koçluğu yazılımıdır. Uygulama kapsamında sunulan hiçbir içerik, öneri, kalori/makro hesabı veya beslenme planı tıbbi teşhis, tedavi veya profesyonel diyetisyen/hekim tavsiyesi yerine geçmez.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Kilo Verme Garantisi Yoktur:</Text> Uygulama tarafından sunulan kalori takibi, yapay zeka analizleri ve beslenme önerileri yalnızca sağlıklı yaşam rehberliği amaçlıdır. DietCo, Kullanıcı'ya kesin bir kilo verme, kilo alma veya belirli bir fiziksel sonuca ulaşma garantisi vaat etmez.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Sağlık Durumu:</Text> Kronik hastalığı (diyabet, tansiyon vb.), yeme bozukluğu olan veya hamile/emziren kullanıcıların Uygulama’daki önerileri uygulamadan önce mutlaka uzman bir hekime danışması gerekmektedir.
-                </Text>
-
-                <Text style={styles.docSubHeading}>4. Yapay Zeka (AI) Yanılma Payı ve Veri Hassasiyeti</Text>
-                <Text style={styles.docParagraph}>
-                  Uygulama içerisindeki yanıtlar, besin analizleri ve görsel tanıma özellikleri yapay zeka algoritmaları tarafından üretilmektedir. Sunulan kalori, porsiyon ve besin değerleri yalnızca tahmini bilgilendirme amaçlıdır.
-                </Text>
-
-                <Text style={styles.docSubHeading}>5. Abonelikler, İçi Satın Almalar ve İptal Koşulları</Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Ödeme ve Yenileme:</Text> Ücretli abonelikler App Store hesabınız üzerinden tahsil edilir ve cari dönemin bitiminden en az 24 saat önce iptal edilmediği sürece otomatik olarak yenilenir.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Abonelik İptali:</Text> Aboneliğinizi dilediğiniz zaman iOS Cihaz Ayarları &gt; Apple ID &gt; Abonelikler adımlarını izleyerek iptal edebilirsiniz.
+                  DietCo, yapay zeka tabanlı bir diyet ve yaşam koçluğu yazılımıdır. Uygulama kapsamında sunulan hiçbir içerik tıbbi teşhis veya tedavi yerine geçmez.
                 </Text>
               </View>
             ) : (
               <View>
                 <Text style={styles.docHeading}>KVKK VE GİZLİLİK AYDINLATMA METNİ</Text>
-
-                <Text style={styles.docSubHeading}>1. Veri Sorumlusu</Text>
                 <Text style={styles.docParagraph}>
-                  6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") uyarınca, kişisel verileriniz veri sorumlusu olarak DietCo tarafından aşağıda açıklanan kapsamda işlenmektedir.
-                </Text>
-
-                <Text style={styles.docSubHeading}>2. İşlenen Kişisel Verileriniz</Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Kimlik ve İletişim Verileri:</Text> Ad, e-posta adresi.
-                </Text>
-                <Text style={styles.docParagraph}>
-                  • <Text style={{ fontWeight: '700' }}>Sağlık ve Fiziksel Veriler:</Text> Boy, kilo, yaş, cinsiyet, hedef kilo, günlük aktivite düzeyi, gıda alerjileri ve tüketilen besin bilgileri.
-                </Text>
-
-                <Text style={styles.docSubHeading}>3. Verilerin İşlenme Amacı ve Hukuki Sebebi</Text>
-                <Text style={styles.docParagraph}>
-                  Kilo, boy ve beslenme verileriniz yalnızca size kişiselleştirilmiş kalori ve besin analizi sunulabilmesi amacıyla açık rızanıza dayanarak işlenir. Verileriniz üçüncü kişilere pazarlama amacıyla kesinlikle satılmaz.
-                </Text>
-
-                <Text style={styles.docSubHeading}>4. Veri Silme, Hesap Kapatma ve KVKK Hakları</Text>
-                <Text style={styles.docParagraph}>
-                  Kullanıcılar, Uygulama içerisindeki "Hesabımı Sil" butonunu kullanarak sistemde kayıtlı tüm kişisel ve sağlık verilerinin sunuculardan kalıcı olarak silinmesini sağlayabilirler.
+                  Kilo, boy ve beslenme verileriniz yalnızca size kişiselleştirilmiş kalori ve besin analizi sunulabilmesi amacıyla açık rızanıza dayanarak işlenir.
                 </Text>
               </View>
             )}
@@ -1664,12 +1705,59 @@ const styles = StyleSheet.create({
   langCode: { fontSize: 11.5, fontWeight: '700', color: '#6B7280' },
   langCodeActive: { color: '#047857' },
 
-  header: { alignItems: 'center', marginBottom: 24 },
+  header: { alignItems: 'center', marginBottom: 20 },
   iconCircle: { width: 90, height: 90, borderRadius: 36, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center', marginBottom: 12, overflow: 'hidden' },
   logoImage: { width: 80, height: 80 },
   brandTitle: { fontSize: 28, fontWeight: '900', color: '#111827' },
   brandSubtitle: { fontSize: 13, color: '#6B7280', textAlign: 'center', marginTop: 6, lineHeight: 18, paddingHorizontal: 16 },
-  tabContainer: { flexDirection: 'row', backgroundColor: '#E5E7EB', borderRadius: 14, padding: 4, marginBottom: 20 },
+
+  googleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E5E7EB',
+    borderRadius: 14,
+    paddingVertical: 13,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  googleIconBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleBtnText: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 16,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#E5E7EB',
+  },
+  dividerText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#9CA3AF',
+  },
+
+  tabContainer: { flexDirection: 'row', backgroundColor: '#E5E7EB', borderRadius: 14, padding: 4, marginBottom: 18 },
   tabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
   tabBtnActive: { backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
   tabBtnText: { fontSize: 13, fontWeight: '700', color: '#6B7280' },

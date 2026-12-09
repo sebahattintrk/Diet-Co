@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
-  (__DEV__ ? 'http://192.168.1.101:5001' : 'https://diet-co.onrender.com');
+  (__DEV__ ? 'http://192.168.1.118:5001' : 'https://diet-co.onrender.com');
 
 export const api = axios.create({
   baseURL: API_BASE_URL,

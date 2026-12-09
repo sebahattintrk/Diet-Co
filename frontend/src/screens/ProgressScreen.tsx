@@ -15,6 +15,9 @@ import {
   Dimensions,
   StyleProp,
   ViewStyle,
+  NativeEventEmitter,
+  NativeModules,
+  Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -515,6 +518,15 @@ export function ProgressScreen() {
     }, [userId, fetchProgress])
   );
 
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !NativeModules.WatchBridge) return;
+    const emitter = new NativeEventEmitter(NativeModules.WatchBridge);
+    const sub = emitter.addListener('WatchDataUpdated', () => {
+      fetchProgress(true);
+    });
+    return () => sub.remove();
+  }, [fetchProgress]);
+
   const onRefresh = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setRefreshing(true);
@@ -536,6 +548,9 @@ export function ProgressScreen() {
               await api.delete(`/api/progress/meal/${mealId}`);
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               fetchProgress(true);
+              if (Platform.OS === 'ios') {
+                NativeModules.WatchBridge?.notifyWatchRefresh?.();
+              }
             } catch (err: any) {
               Alert.alert(
                 t('progress.errorTitle'),

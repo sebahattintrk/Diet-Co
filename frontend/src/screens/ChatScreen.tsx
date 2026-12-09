@@ -18,6 +18,8 @@ import {
   LayoutChangeEvent,
   Keyboard,
   TouchableOpacity,
+  NativeEventEmitter,
+  NativeModules,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -445,6 +447,15 @@ export function ChatScreen() {
   const scrollRef = useRef<ScrollView | null>(null);
 
   useEffect(() => {
+    if (Platform.OS !== 'ios' || !NativeModules.WatchBridge) return;
+    const emitter = new NativeEventEmitter(NativeModules.WatchBridge);
+    const sub = emitter.addListener('WatchDataUpdated', () => {
+      queryClient.invalidateQueries();
+    });
+    return () => sub.remove();
+  }, [queryClient]);
+
+  useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
 
@@ -626,6 +637,9 @@ export function ChatScreen() {
           : 0;
       if (savedCount > 0) {
         queryClient.invalidateQueries();
+        if (Platform.OS === 'ios') {
+          NativeModules.WatchBridge?.notifyWatchRefresh?.();
+        }
       }
 
       const replyContent = res?.reply || t('chat.fallbackReply');

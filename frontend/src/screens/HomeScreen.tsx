@@ -17,6 +17,8 @@ import {
   KeyboardAvoidingView,
   StyleProp,
   ViewStyle,
+  NativeEventEmitter,
+  NativeModules,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -69,11 +71,11 @@ const HOME_TR = {
     gramPlaceholder: 'Gram',
     waterTitle: 'SU',
     litersUnit: 'L',
-    addWater: '+250 ml',
+    addWater: '+200 ml',
     glassesDrank: '{{count}} bardak içildi (%{{percent}})',
     waterLowWarning: 'Su tüketimin çok az!',
     waterTarget: 'Hedef: {{liters}} Litre',
-    addWaterAccessibility: '250 mililitre su ekle',
+    addWaterAccessibility: '200 mililitre su ekle',
     nextMealTitle: 'SIRADAKİ ÖĞÜN',
     nextMealTime: 'Saat {{time}}',
     reviewPlan: 'Planı İncele',
@@ -150,11 +152,11 @@ const HOME_EN = {
     gramPlaceholder: 'Grams',
     waterTitle: 'WATER',
     litersUnit: 'L',
-    addWater: '+250 ml',
+    addWater: '+200 ml',
     glassesDrank: '{{count}} glasses drank ({{percent}}%)',
     waterLowWarning: 'Your water intake is low!',
     waterTarget: 'Target: {{liters}} Liters',
-    addWaterAccessibility: 'Add 250 milliliters of water',
+    addWaterAccessibility: 'Add 200 milliliters of water',
     nextMealTitle: 'NEXT MEAL',
     nextMealTime: 'At {{time}}',
     reviewPlan: 'View Plan',
@@ -540,12 +542,24 @@ export const HomeScreen = () => {
   const [mealFocused, setMealFocused] = useState(false);
   const [amountFocused, setAmountFocused] = useState(false);
 
+  const notifyWatchRefresh = useCallback(() => {
+    if (Platform.OS !== 'ios') return;
+    try {
+      NativeModules.WatchBridge?.notifyWatchRefresh?.();
+    } catch (_) { }
+  }, []);
+
   const handleSwitchLanguage = async (lang: AppLanguage) => {
     if (lang === currentLang) return;
     try {
       Haptics.selectionAsync();
     } catch (_) { }
     await changeAppLanguage(lang);
+    if (Platform.OS === 'ios') {
+      try {
+        NativeModules.WatchBridge?.syncLanguageToWatch?.(lang);
+      } catch (_) { }
+    }
   };
 
   const dailyMotivation = useMemo(() => {
@@ -668,6 +682,23 @@ export const HomeScreen = () => {
     [userId, currentLang]
   );
 
+  // Apple Watch'tan su, öğün veya dil değişikliği geldiğinde iPhone ekranını canlı yenile
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !NativeModules.WatchBridge) return;
+    const emitter = new NativeEventEmitter(NativeModules.WatchBridge);
+    const sub = emitter.addListener('WatchDataUpdated', async (eventData: any) => {
+      if (eventData?.type === 'language' && eventData?.language) {
+        const nextLang: AppLanguage = String(eventData.language).toLowerCase().startsWith('en') ? 'en' : 'tr';
+        if (nextLang !== currentLang) {
+          await changeAppLanguage(nextLang);
+          return;
+        }
+      }
+      fetchDashboard(true);
+    });
+    return () => sub.remove();
+  }, [fetchDashboard, currentLang]);
+
   // İlk yükleme + dil değişimi: önbellekten hızlı göster, sonra seçili dilde yenile.
   useEffect(() => {
     const initData = async () => {
@@ -710,6 +741,7 @@ export const HomeScreen = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setRefreshing(true);
     fetchDashboard(false);
+    notifyWatchRefresh();
   };
 
   const waterTick = useRef(new Animated.Value(1)).current;
@@ -738,7 +770,7 @@ export const HomeScreen = () => {
     tickWater();
 
     const prevWater = waterMl;
-    const optimisticWater = prevWater + 250;
+    const optimisticWater = prevWater + 200;
     setWaterMl(optimisticWater);
 
     try {
@@ -746,7 +778,7 @@ export const HomeScreen = () => {
         '/api/water/add',
         {
           userId,
-          amount: 250,
+          amount: 200,
           language: currentLang,
         },
         {
@@ -764,6 +796,7 @@ export const HomeScreen = () => {
         }));
       }
 
+      notifyWatchRefresh();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       setWaterMl(prevWater);
@@ -830,7 +863,8 @@ export const HomeScreen = () => {
           : t('home.mealProcessed')
       );
 
-      fetchDashboard(true);
+      await fetchDashboard(true);
+      notifyWatchRefresh();
     } catch (err: any) {
       Alert.alert(
         t('home.mealErrorTitle'),
@@ -926,8 +960,8 @@ export const HomeScreen = () => {
 
   const quickFoods = (t('home.quickFoods', { returnObjects: true }) as unknown as string[]) || [];
 
-  const glassTotal = Math.min(12, Math.max(4, Math.ceil(aiWaterTargetMl / 250)));
-  const glassFilled = Math.min(glassTotal, Math.floor(waterMl / 250));
+  const glassTotal = Math.min(15, Math.max(4, Math.ceil(aiWaterTargetMl / 200)));
+  const glassFilled = Math.min(glassTotal, Math.floor(waterMl / 200));
 
   const proteinLeft = Math.max(0, Math.round(proteinTarget - proteinConsumed));
   const waterLeftMl = Math.max(0, Math.round(aiWaterTargetMl - waterMl));
@@ -1265,7 +1299,7 @@ export const HomeScreen = () => {
 
               <Text style={styles.waterGlasses} numberOfLines={2}>
                 {t('home.glassesDrank', {
-                  count: Math.round(waterMl / 250),
+                  count: Math.round(waterMl / 200),
                   percent: waterPercent,
                 })}
               </Text>

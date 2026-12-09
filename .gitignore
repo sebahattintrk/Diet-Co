@@ -9,3 +9,12 @@ ios/Pods/
 android/build/
 *.log
 .DS_Store
+.env
+**/.env
+node_modules/
+**/node_modules/
+ios/Pods/
+ios/build/
+.expo/
+.DS_Store
+frontend/eas.json

@@ -16,9 +16,14 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.dietco.app",
-      "buildNumber": "27",
+      "buildNumber": "28",
       "deploymentTarget": "18.0",
       "icon": "./assets/Diet-Co-icon.png",
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.dietco.app"
+        ]
+      },
       "infoPlist": {
         "NSCameraUsageDescription": "Öğünlerinizin fotoğrafını çekip kalori ve besin değerlerini analiz etmek için kamera erişimi gereklidir.",
         "NSPhotoLibraryUsageDescription": "Galerinizdeki yemek fotoğraflarını seçip analiz etmek için fotoğraf erişimi gereklidir.",
@@ -27,7 +32,24 @@
     },
     "extra": {
       "eas": {
-        "projectId": "64928379-5b8e-4c92-a60e-62045585d77b"
+        "projectId": "64928379-5b8e-4c92-a60e-62045585d77b",
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "DietCoWatch Watch App",
+                  "bundleIdentifier": "com.dietco.app.watchkitapp",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.dietco.app"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
       }
     },
     "plugins": [
@@ -42,7 +64,8 @@
       "expo-asset",
       "expo-status-bar",
       "expo-localization",
-      "expo-video"
+      "expo-video",
+      "expo-web-browser"
     ]
   }
 }
