@@ -140,12 +140,12 @@ async function claimUnverifiedAccount(user, { passwordHash = null, provider, goo
     `UPDATE users SET
        email_verified_at = NOW(),
        session_version = COALESCE(session_version, 0) + 1,
-       password_hash = $1,
+       password_hash = $1::text,
        password_changed_at = CASE WHEN $1::text IS NULL THEN password_changed_at ELSE NOW() END,
-       auth_provider = $2,
-       google_sub = COALESCE($3, google_sub),
-       apple_sub = COALESCE($4, apple_sub),
-       apple_refresh_token = COALESCE($5, apple_refresh_token),
+       auth_provider = $2::text,
+       google_sub = COALESCE($3::text, google_sub),
+       apple_sub = COALESCE($4::text, apple_sub),
+       apple_refresh_token = COALESCE($5::text, apple_refresh_token),
        updated_at = NOW()
      WHERE id = $6 AND email_verified_at IS NULL
      RETURNING *`,
@@ -267,10 +267,10 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
        bmr, tdee, calorie_target, protein_target, carbs_target, fats_target,
        email_verified_at, password_changed_at
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7,
+       $1, $2, $3::text, $4, $5, $6, $7,
        FALSE, 'free', $8,
        $9, $10, $11, $12, $13, $14,
-       $15, $15, $16, $17, $18, $19, $20, $21,
+       $15::numeric, $15::numeric, $16, $17, $18, $19, $20, $21,
        $22, $23, $24, $25,
        $26, $27, $28, $29,
        $30, $31, $32, $33, $34, $35,
