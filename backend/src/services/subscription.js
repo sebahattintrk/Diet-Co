@@ -28,8 +28,10 @@ function csvEnv(name, fallback) {
 
 const PRO_PRODUCT_IDS = () => csvEnv('RC_PRO_PRODUCT_IDS', 'dietco_pro_monthly');
 const PLUS_PRODUCT_IDS = () => csvEnv('RC_PLUS_PRODUCT_IDS', 'dietco_plus_monthly');
-const PRO_ENTITLEMENT_IDS = () => csvEnv('RC_PRO_ENTITLEMENT_IDS', 'pro,diet_co_pro,dietco_pro');
-const PLUS_ENTITLEMENT_IDS = () => csvEnv('RC_PLUS_ENTITLEMENT_IDS', 'plus,diet_co_plus,dietco_plus');
+const PRO_ENTITLEMENT_IDS = () =>
+  csvEnv('RC_PRO_ENTITLEMENT_IDS', 'pro,diet_co_pro,dietco_pro,dietco pro');
+const PLUS_ENTITLEMENT_IDS = () =>
+  csvEnv('RC_PLUS_ENTITLEMENT_IDS', 'plus,diet_co_plus,dietco_plus,dietco plus');
 
 function isRevenueCatConfigured() {
   return Boolean(process.env.REVENUECAT_SECRET_API_KEY);
@@ -52,9 +54,9 @@ function tierFromProductId(productId) {
 }
 
 function tierFromEntitlementId(entitlementId) {
-  const eid = String(entitlementId || '').toLowerCase();
-  if (PRO_ENTITLEMENT_IDS().includes(eid)) return 'pro';
-  if (PLUS_ENTITLEMENT_IDS().includes(eid)) return 'plus';
+  const eid = String(entitlementId || '').toLowerCase().trim().replace(/[\s\-]+/g, '_');
+  if (PRO_ENTITLEMENT_IDS().map((s) => s.replace(/[\s\-]+/g, '_')).includes(eid)) return 'pro';
+  if (PLUS_ENTITLEMENT_IDS().map((s) => s.replace(/[\s\-]+/g, '_')).includes(eid)) return 'plus';
   return null;
 }
 
