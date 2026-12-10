@@ -102,10 +102,17 @@ export type Meal = {
 };
 
 export type MealPlan = {
+  id?: number;
   date: string;
   targets: { calories: number; protein: number; carbs: number; fats: number };
   totals: { calories: number; protein: number; carbs: number; fats: number };
   meals: Meal[];
+  source?: string;
+  tier?: 'free' | 'plus' | 'pro';
+  isPro?: boolean;
+  trialDaysLeft?: number | null;
+  // Eski sunucu yanıtı (ham meal_plans satırı) ile geriye dönük uyumluluk
+  [legacyKey: string]: any;
 };
 
 export type Supplement = {
@@ -174,7 +181,7 @@ export function useDashboard(userId: number | null) {
     staleTime: 2 * 60_000,
     refetchOnWindowFocus: false,
     retry: 1,
-    queryFn: async () => (await api.get<DashboardData>(`/dashboard/${userId}`)).data,
+    queryFn: async () => (await api.get<DashboardData>(`/api/dashboard?userId=${userId}`)).data,
   });
 }
 
@@ -247,15 +254,12 @@ export type ChatResponse = {
 export function useChat(userId: number | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (vars: { message: string; history?: ChatMessage[] }) => {
-      const { data } = await api.post<ChatResponse>(
-        '/api/chat',
-        {
-          message: vars.message,
-          history: vars.history,
-          userId: userId || 1,
-        }
-      );
+    mutationFn: async (vars: { message: string; history?: ChatMessage[]; sessionId?: string }) => {
+      const { data } = await api.post<ChatResponse>('/api/chat', {
+        message: vars.message,
+        sessionId: vars.sessionId,
+        ...(userId ? { userId } : {}),
+      });
       return data;
     },
     onSuccess: (data) => {
@@ -400,7 +404,7 @@ export function usePlanAdjustment(userId: number | null, enabled = true) {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<PlanAdjustment>(`/premium/plan-adjustment/${userId}`)).data,
+      (await api.get<PlanAdjustment>(`/api/premium/plan-adjustment/${userId}`)).data,
   });
 }
 
@@ -409,7 +413,7 @@ export function useApplyPlanAdjustment(userId: number | null) {
   return useMutation({
     mutationFn: async (vars: { calorie_target: number; protein_target: number }) => {
       const { data } = await api.post<{ ok: boolean; user: User }>(
-        `/premium/plan-adjustment/${userId}/apply`,
+        `/api/premium/plan-adjustment/${userId}/apply`,
         vars,
       );
       return data;
@@ -454,7 +458,7 @@ export function useWeeklyReport(userId: number | null, enabled = true) {
     staleTime: 60 * 60_000, // weekly report — cache for an hour
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<WeeklyReport>(`/premium/weekly-report/${userId}`)).data,
+      (await api.get<WeeklyReport>(`/api/premium/weekly-report/${userId}`)).data,
   });
 }
 
@@ -482,7 +486,7 @@ export function useSwapMeal(userId: number | null) {
   return useMutation({
     mutationFn: async (vars: { slot: MealSlot; reason?: string }) => {
       const { data } = await api.post<MealSwapResponse>(
-        `/premium/meal-swap/${userId}/${vars.slot}`,
+        `/api/premium/meal-swap/${userId}/${vars.slot}`,
         { reason: vars.reason ?? null },
       );
       return data;
@@ -495,7 +499,7 @@ export function useApplyMealSwap(userId: number | null) {
   return useMutation({
     mutationFn: async (vars: { slot: MealSlot; meal: MealAlternative }) => {
       const { data } = await api.post<{ ok: boolean; slot: MealSlot; snapshot: MealAlternative }>(
-        `/premium/meal-swap/${userId}/${vars.slot}/apply`,
+        `/api/premium/meal-swap/${userId}/${vars.slot}/apply`,
         { meal: vars.meal },
       );
       return data;
@@ -528,7 +532,7 @@ export function useEatingOut(userId: number | null) {
   return useMutation({
     mutationFn: async (vars: { venue: EatingOutVenue }) => {
       const { data } = await api.post<EatingOutResponse>(
-        `/premium/eating-out/${userId}`,
+        `/api/premium/eating-out/${userId}`,
         { venue: vars.venue },
       );
       return data;
@@ -554,7 +558,7 @@ export function usePlanRationale(userId: number | null, enabled = true) {
     staleTime: 60 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<PlanRationale>(`/premium/plan-rationale/${userId}`)).data,
+      (await api.get<PlanRationale>(`/api/premium/plan-rationale/${userId}`)).data,
   });
 }
 
@@ -589,7 +593,7 @@ export function useGoalSimulation(userId: number | null, enabled = true) {
     staleTime: 2 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<GoalSimulation>(`/premium/goal-simulation/${userId}`)).data,
+      (await api.get<GoalSimulation>(`/api/premium/goal-simulation/${userId}`)).data,
   });
 }
 export function useSetTargetWeight(userId: number | null) {
@@ -597,7 +601,7 @@ export function useSetTargetWeight(userId: number | null) {
   return useMutation({
     mutationFn: async (vars: { target_weight_kg: number }) => {
       const { data } = await api.post<{ ok: boolean; target_weight_kg: number }>(
-        `/premium/goal-simulation/${userId}/target`,
+        `/api/premium/goal-simulation/${userId}/target`,
         vars,
       );
       return data;
@@ -622,7 +626,7 @@ export type CrisisResponse = {
 export function useCrisisMode(userId: number | null) {
   return useMutation({
     mutationFn: async (vars: { kind: CrisisKind }) => {
-      const { data } = await api.post<CrisisResponse>(`/premium/crisis/${userId}`, vars);
+      const { data } = await api.post<CrisisResponse>(`/api/premium/crisis/${userId}`, vars);
       return data;
     },
   });
@@ -654,7 +658,7 @@ export function useExercises(filters: ExerciseFilters) {
     staleTime: 10 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<Exercise[]>('/exercises', { params: filters })).data,
+      (await api.get<Exercise[]>('/api/exercises', { params: filters })).data,
   });
 }
 
@@ -665,7 +669,7 @@ export function useExerciseDetail(id: string | null) {
     staleTime: 60 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<Exercise>(`/exercises/${id}`)).data,
+      (await api.get<Exercise>(`/api/exercises/${id}`)).data,
   });
 }
 
@@ -705,7 +709,7 @@ export function useExerciseRecommendation(userId: number | null) {
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () =>
-      (await api.get<ExerciseRecommendation>(`/exercises/recommendations/${userId}`)).data,
+      (await api.get<ExerciseRecommendation>(`/api/exercises/recommendations/${userId}`)).data,
   });
 }
 

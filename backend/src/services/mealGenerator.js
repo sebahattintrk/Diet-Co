@@ -1,36 +1,33 @@
 // backend/src/services/mealGenerator.js
-const { generateMedicalConstraints, HEALTH_RESTRICTIONS } = require('./healthFilter');
+// Günlük 4 öğünlük plan üretimi.
+// 1) Gemini ile, kullanıcının sağlık/alerji/sevmediği besin kısıtları prompt'a eklenerek üretilir.
+// 2) Üretilen HER öğün healthFilter ile doğrulanır; ihlal eden öğün güvenli yedekle değiştirilir.
+// 3) AI yoksa / başarısızsa yedek havuzdan, kullanıcıya göre filtrelenmiş öğünler seçilir.
+
+const { buildSafetyProfile, buildSafetyPromptBlock, findMealViolations } = require('./healthFilter');
+const { generate, isGeminiConfigured } = require('./gemini');
+
+const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
+const SLOT_SHARE = { breakfast: 0.25, lunch: 0.32, dinner: 0.33, snack: 0.1 };
 
 const GOAL_TR = {
   fat_loss: 'yağ kaybı',
+  weight_loss: 'kilo verme',
   muscle_gain: 'kas kazanımı',
+  weight_gain: 'kilo alma',
+  maintain: 'kiloyu koruma',
   recomp: 'vücut yenileme',
 };
 const GOAL_EN = {
   fat_loss: 'fat loss',
+  weight_loss: 'weight loss',
   muscle_gain: 'muscle gain',
+  weight_gain: 'weight gain',
+  maintain: 'weight maintenance',
   recomp: 'body recomposition',
 };
 
-const ACTIVITY_TR = {
-  sedentary: 'hareketsiz',
-  light: 'hafif aktif',
-  moderate: 'orta aktif',
-  active: 'aktif',
-  very_active: 'çok aktif',
-};
-const ACTIVITY_EN = {
-  sedentary: 'sedentary',
-  light: 'lightly active',
-  moderate: 'moderately active',
-  active: 'active',
-  very_active: 'very active',
-};
-
-const TIMEOUT_MS = 35_000;
-const SLOT_SHARE = { breakfast: 0.25, lunch: 0.32, dinner: 0.33, snack: 0.10 };
-
-const MEAL_SCHEMA = {
+const MEAL_JSON_SCHEMA = {
   type: 'object',
   properties: {
     meals: {
@@ -40,7 +37,7 @@ const MEAL_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          slot: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
+          slot: { type: 'string', enum: SLOTS },
           name: { type: 'string' },
           description: { type: 'string' },
           calories: { type: 'integer' },
@@ -53,404 +50,291 @@ const MEAL_SCHEMA = {
           rationale: { type: 'string' },
           tags: { type: 'array', items: { type: 'string' } },
         },
-        required: [
-          'slot',
-          'name',
-          'description',
-          'calories',
-          'protein_g',
-          'carbs_g',
-          'fats_g',
-          'serving_size_g',
-          'prep_time_min',
-          'ingredients',
-          'rationale',
-        ],
+        required: ['slot', 'name', 'description', 'calories', 'protein_g', 'carbs_g', 'fats_g', 'serving_size_g', 'prep_time_min', 'ingredients', 'rationale'],
       },
     },
   },
   required: ['meals'],
 };
 
+// ---------------------------------------------------------------------------
+// Yedek öğün havuzu (her slot için farklı alerjen profilleri; son eleman her zaman
+// gluten/süt/yumurta/balık/kuruyemiş/susam/soya içermeyen en güvenli seçenektir)
+// ---------------------------------------------------------------------------
+const FALLBACK_POOL = {
+  breakfast: [
+    {
+      tr: { name: 'Yulaflı ve Lor Peynirli Sporcu Kahvaltısı', description: 'Omlet, yulaf ve zeytinle dengeli protein başlangıcı.', ingredients: ['3 adet yumurta', '60g lor peyniri', '50g yulaf ezmesi', '5 adet zeytin', 'Domates, salatalık'] },
+      en: { name: 'Oats & Cottage Cheese Athlete Breakfast', description: 'Omelet, oats and olives for a balanced protein start.', ingredients: ['3 eggs', '60g cottage cheese', '50g rolled oats', '5 olives', 'Tomato & cucumber'] },
+      macro: { p: 0.3, c: 0.4, f: 0.3 }, serving: 350, prep: 15,
+    },
+    {
+      tr: { name: 'Menemen ve Glutensiz Ekmek', description: 'Domatesli, biberli yumurta ve glutensiz ekmek.', ingredients: ['2 adet yumurta', '1 adet domates', '1 adet yeşil biber', '1 dilim glutensiz ekmek', '1 tatlı kaşığı zeytinyağı'] },
+      en: { name: 'Menemen with Gluten-Free Bread', description: 'Turkish scrambled eggs with tomato and pepper.', ingredients: ['2 eggs', '1 tomato', '1 green pepper', '1 slice gluten-free bread', '1 tsp olive oil'] },
+      macro: { p: 0.25, c: 0.4, f: 0.35 }, serving: 300, prep: 12,
+    },
+    {
+      tr: { name: 'Hindi Füme ve Avokadolu Pirinç Patlağı', description: 'Yumurtasız, sütsüz, glutensiz pratik kahvaltı.', ingredients: ['4 adet pirinç patlağı', '60g hindi füme', '1/2 avokado', 'Domates, salatalık', 'Maydanoz'] },
+      en: { name: 'Turkey & Avocado Rice Cakes', description: 'Egg-free, dairy-free, gluten-free quick breakfast.', ingredients: ['4 rice cakes', '60g smoked turkey', '1/2 avocado', 'Tomato & cucumber', 'Parsley'] },
+      macro: { p: 0.3, c: 0.4, f: 0.3 }, serving: 280, prep: 7,
+    },
+    {
+      tr: { name: 'Patatesli ve Sebzeli Tavuk Sote Kahvaltı Tabağı', description: 'Alerjen dostu, glutensiz ve sütsüz kahvaltı.', ingredients: ['100g tavuk göğsü', '1 orta boy haşlanmış patates', 'Kabak', 'Havuç', '1 tatlı kaşığı zeytinyağı'] },
+      en: { name: 'Chicken, Potato & Vegetable Breakfast Plate', description: 'Allergen-friendly, gluten-free, dairy-free breakfast.', ingredients: ['100g chicken breast', '1 medium boiled potato', 'Zucchini', 'Carrot', '1 tsp olive oil'] },
+      macro: { p: 0.3, c: 0.45, f: 0.25 }, serving: 330, prep: 20,
+    },
+  ],
+  lunch: [
+    {
+      tr: { name: 'Izgara Tavuklu Basmati Pilav ve Mevsim Salata', description: 'Temiz karbonhidrat ve yağsız protein.', ingredients: ['180g tavuk göğsü', '1 su bardağı pişmiş basmati pirinç', '1 tatlı kaşığı zeytinyağı', 'Akdeniz yeşillikleri'] },
+      en: { name: 'Grilled Chicken with Basmati Rice & Greens', description: 'Clean carbs paired with lean protein.', ingredients: ['180g chicken breast', '1 cup cooked basmati rice', '1 tsp olive oil', 'Mixed greens'] },
+      macro: { p: 0.35, c: 0.45, f: 0.2 }, serving: 450, prep: 25,
+    },
+    {
+      tr: { name: 'Etli Kuru Fasulye ve Pirinç Pilavı', description: 'Lif ve protein dengesi yüksek klasik öğle yemeği.', ingredients: ['120g pişmiş kuru fasulye', '60g yağsız dana kuşbaşı', '1 su bardağı pirinç pilavı', 'Salatalık'] },
+      en: { name: 'White Bean Stew with Beef & Rice', description: 'Classic high-fibre, high-protein lunch.', ingredients: ['120g cooked white beans', '60g lean beef', '1 cup rice pilaf', 'Cucumber'] },
+      macro: { p: 0.28, c: 0.5, f: 0.22 }, serving: 480, prep: 35,
+    },
+    {
+      tr: { name: 'Hindi Köfte, Fırın Patates ve Yeşil Salata', description: 'Ekmeksiz, sütsüz, yumurtasız köfte tabağı.', ingredients: ['150g hindi kıyma', '1 orta boy fırın patates', 'Yeşil salata', '1 tatlı kaşığı zeytinyağı', 'Kimyon, kekik'] },
+      en: { name: 'Turkey Meatballs, Baked Potato & Green Salad', description: 'Bread-free, dairy-free, egg-free meatball plate.', ingredients: ['150g ground turkey', '1 medium baked potato', 'Green salad', '1 tsp olive oil', 'Cumin, thyme'] },
+      macro: { p: 0.35, c: 0.4, f: 0.25 }, serving: 430, prep: 30,
+    },
+  ],
+  dinner: [
+    {
+      tr: { name: 'Fırında Somon ve Fırın Patates', description: 'Omega-3 ve kompleks karbonhidrat.', ingredients: ['160g somon', '1 orta boy fırın patates', 'Kuşkonmaz', '1 tatlı kaşığı zeytinyağı'] },
+      en: { name: 'Baked Salmon with Roasted Potatoes', description: 'Omega-3 and complex carbs.', ingredients: ['160g salmon fillet', '1 medium roasted potato', 'Asparagus', '1 tsp olive oil'] },
+      macro: { p: 0.33, c: 0.35, f: 0.32 }, serving: 400, prep: 30,
+    },
+    {
+      tr: { name: 'Fırında Tavuk Baget ve Sebze Graten (Sütsüz)', description: 'Hafif ve doyurucu akşam tabağı.', ingredients: ['2 adet derisiz tavuk baget', 'Kabak', 'Havuç', 'Patates', '1 tatlı kaşığı zeytinyağı'] },
+      en: { name: 'Baked Chicken Drumsticks & Roasted Vegetables', description: 'Light and filling evening plate.', ingredients: ['2 skinless chicken drumsticks', 'Zucchini', 'Carrot', 'Potato', '1 tsp olive oil'] },
+      macro: { p: 0.35, c: 0.35, f: 0.3 }, serving: 420, prep: 40,
+    },
+    {
+      tr: { name: 'Mercimek Çorbası ve Sebzeli Pirinç Pilavı', description: 'Glutensiz, sütsüz, yumurtasız ve kuruyemişsiz akşam yemeği.', ingredients: ['1 kase kırmızı mercimek çorbası', '1 su bardağı sebzeli pirinç pilavı', 'Havuç', 'Bezelye', '1 tatlı kaşığı zeytinyağı'] },
+      en: { name: 'Lentil Soup with Vegetable Rice', description: 'Gluten-, dairy-, egg- and nut-free dinner.', ingredients: ['1 bowl red lentil soup', '1 cup vegetable rice', 'Carrot', 'Peas', '1 tsp olive oil'] },
+      macro: { p: 0.2, c: 0.58, f: 0.22 }, serving: 450, prep: 35,
+    },
+  ],
+  snack: [
+    {
+      tr: { name: 'Muzlu ve Fıstık Ezmeli Yoğurt Kasesi', description: 'Tatlı ihtiyacını temiz makrolarla karşılar.', ingredients: ['150g süzme yoğurt', '1 adet muz', '1 tatlı kaşığı şekersiz fıstık ezmesi', 'Tarçın'] },
+      en: { name: 'Banana & Peanut Butter Yogurt Bowl', description: 'Satisfies sweet cravings with clean macros.', ingredients: ['150g Greek yogurt', '1 banana', '1 tsp peanut butter', 'Cinnamon'] },
+      macro: { p: 0.3, c: 0.45, f: 0.25 }, serving: 220, prep: 5,
+    },
+    {
+      tr: { name: 'Elma ve Haşlanmış Yumurta', description: 'Pratik, glutensiz ara öğün.', ingredients: ['1 adet elma', '2 adet haşlanmış yumurta'] },
+      en: { name: 'Apple & Boiled Eggs', description: 'Practical gluten-free snack.', ingredients: ['1 apple', '2 boiled eggs'] },
+      macro: { p: 0.3, c: 0.45, f: 0.25 }, serving: 230, prep: 10,
+    },
+    {
+      tr: { name: 'Fırın Nohut ve Mevsim Meyvesi', description: 'Alerjen dostu, lif ve bitkisel protein kaynağı.', ingredients: ['60g fırınlanmış nohut', '1 porsiyon mevsim meyvesi', 'Kimyon'] },
+      en: { name: 'Roasted Chickpeas & Seasonal Fruit', description: 'Allergen-friendly fibre and plant protein.', ingredients: ['60g roasted chickpeas', '1 serving seasonal fruit', 'Cumin'] },
+      macro: { p: 0.2, c: 0.6, f: 0.2 }, serving: 200, prep: 5,
+    },
+  ],
+};
+
+// Hiçbir havuz öğesi uygun değilse kullanılacak nötr öğün (kullanıcının sevmediği besinler hariç).
+const LAST_RESORT = {
+  tr: { name: 'Sebzeli Pirinç Pilavı ve Haşlanmış Tavuk', description: 'Kısıtlarınıza uygun sade ve dengeli öğün. Lütfen içerikleri kendi durumunuza göre kontrol edin.', ingredients: ['Pirinç', 'Tavuk göğsü', 'Havuç', 'Kabak', 'Zeytinyağı'] },
+  en: { name: 'Vegetable Rice with Poached Chicken', description: 'Simple balanced meal fitting your restrictions. Please double-check ingredients for your condition.', ingredients: ['Rice', 'Chicken breast', 'Carrot', 'Zucchini', 'Olive oil'] },
+  macro: { p: 0.3, c: 0.5, f: 0.2 }, serving: 380, prep: 25,
+};
+
+function buildMealFromTemplate(tpl, slot, user, language) {
+  const isEn = String(language).toLowerCase().startsWith('en');
+  const text = isEn ? tpl.en : tpl.tr;
+  const kcal = Math.round((Number(user?.calorie_target) || 2200) * SLOT_SHARE[slot]);
+  return {
+    slot,
+    category: slot,
+    name: text.name,
+    description: text.description,
+    calories: kcal,
+    protein_g: Math.round((kcal * tpl.macro.p) / 4),
+    carbs_g: Math.round((kcal * tpl.macro.c) / 4),
+    fats_g: Math.round((kcal * tpl.macro.f) / 9),
+    serving_size_g: tpl.serving,
+    prep_time_min: tpl.prep,
+    ingredients: text.ingredients,
+    rationale: isEn
+      ? 'Selected from a safety-checked backup menu matching your profile.'
+      : 'Profilinize göre güvenlik kontrolünden geçmiş yedek menüden seçildi.',
+    tags: [isEn ? 'Safety-checked' : 'Güvenlik kontrollü'],
+  };
+}
+
+// Belirli slot için kullanıcıya uygun güvenli yedek öğün
+function pickSafeFallback(slot, user, language = 'tr', profile = buildSafetyProfile(user), avoidNames = []) {
+  const pool = FALLBACK_POOL[slot] || [];
+  const dayIndex = Math.floor(Date.now() / 86400000);
+  const ordered = pool.map((_, i) => pool[(i + dayIndex) % pool.length]);
+  const avoid = new Set(avoidNames.map((n) => String(n).toLowerCase()));
+  for (const tpl of ordered) {
+    const meal = buildMealFromTemplate(tpl, slot, user, language);
+    if (avoid.has(meal.name.toLowerCase())) continue;
+    if (findMealViolations(meal, profile).length === 0) return meal;
+  }
+  for (const tpl of ordered) {
+    const meal = buildMealFromTemplate(tpl, slot, user, language);
+    if (findMealViolations(meal, profile).length === 0) return meal;
+  }
+  const last = buildMealFromTemplate(LAST_RESORT, slot, user, language);
+  last.tags = [...last.tags, String(language).startsWith('en') ? 'Check ingredients' : 'İçerikleri kontrol edin'];
+  return last;
+}
+
 function generateFallbackMeals(user, language = 'tr') {
-  const isEn = String(language).toLowerCase().startsWith('en');
-  const targetKcal = user.calorie_target || 2500;
-  const targetProt = user.protein_target || 130;
-
-  if (isEn) {
-    return [
-      {
-        slot: 'breakfast',
-        category: 'breakfast',
-        name: 'Oats & Cottage Cheese Athlete Breakfast',
-        description:
-          'A balanced high-protein omelet and oats plate to kick off your morning with sustained energy.',
-        calories: Math.round(targetKcal * 0.25),
-        protein_g: Math.round(targetProt * 0.25),
-        carbs_g: Math.round((targetKcal * 0.25 * 0.5) / 4),
-        fats_g: Math.round((targetKcal * 0.25 * 0.25) / 9),
-        serving_size_g: 350,
-        prep_time_min: 15,
-        ingredients: [
-          '3 whole eggs',
-          '60g cottage cheese',
-          '50g rolled oats',
-          '5 olives',
-          'Tomatoes & cucumber',
-        ],
-        rationale: 'Protein-rich morning start to support muscle synthesis and satiety.',
-        tags: ['Breakfast', 'High Protein', 'Energy'],
-      },
-      {
-        slot: 'lunch',
-        category: 'lunch',
-        name: 'Grilled Chicken Breast with Basmati Rice & Greens',
-        description: 'Clean complex carbs paired with lean, easy-to-digest grilled chicken breast.',
-        calories: Math.round(targetKcal * 0.35),
-        protein_g: Math.round(targetProt * 0.35),
-        carbs_g: Math.round((targetKcal * 0.35 * 0.5) / 4),
-        fats_g: Math.round((targetKcal * 0.35 * 0.2) / 9),
-        serving_size_g: 450,
-        prep_time_min: 25,
-        ingredients: [
-          '180g chicken breast',
-          '1 cup cooked basmati rice',
-          '1 tsp olive oil',
-          'Mediterranean mixed greens',
-        ],
-        rationale: 'Replenishes midday glycogen stores and fuels muscle recovery.',
-        tags: ['Lunch', 'Balanced', 'Lean'],
-      },
-      {
-        slot: 'dinner',
-        category: 'dinner',
-        name: 'Baked Salmon & Roasted Potatoes with Vegetables',
-        description: 'Light yet nutrient-dense evening plate that supports overnight recovery.',
-        calories: Math.round(targetKcal * 0.30),
-        protein_g: Math.round(targetProt * 0.30),
-        carbs_g: Math.round((targetKcal * 0.30 * 0.4) / 4),
-        fats_g: Math.round((targetKcal * 0.30 * 0.3) / 9),
-        serving_size_g: 400,
-        prep_time_min: 30,
-        ingredients: [
-          '160g salmon fillet',
-          '1 medium roasted potato',
-          'Asparagus & zucchini',
-          '1 bowl plain yogurt',
-        ],
-        rationale: 'Provides omega-3 fatty acids and slow-digesting protein for overnight recovery.',
-        tags: ['Dinner', 'Omega 3', 'Gluten-Free'],
-      },
-      {
-        slot: 'snack',
-        category: 'snack',
-        name: 'Banana & Peanut Butter Greek Yogurt Bowl',
-        description: 'Quick snack that satisfies sweet cravings with clean macros.',
-        calories: Math.round(targetKcal * 0.10),
-        protein_g: Math.round(targetProt * 0.10),
-        carbs_g: Math.round((targetKcal * 0.10 * 0.6) / 4),
-        fats_g: Math.round((targetKcal * 0.10 * 0.25) / 9),
-        serving_size_g: 220,
-        prep_time_min: 5,
-        ingredients: [
-          '150g Greek yogurt',
-          '1 medium banana',
-          '1 tsp natural peanut butter',
-          'Pinch of cinnamon',
-        ],
-        rationale: 'Stabilizes blood sugar and keeps energy steady around workouts.',
-        tags: ['Snack', 'Quick', 'Sweet Craving'],
-      },
-    ];
-  }
-
-  return [
-    {
-      slot: 'breakfast',
-      category: 'breakfast',
-      name: 'Yulaflı ve Peynirli Sporcu Kahvaltısı',
-      description:
-        'Güne yüksek enerji ve dengeli protein ile başlaman için tam kıvamında omlet ve zeytin tabağı.',
-      calories: Math.round(targetKcal * 0.25),
-      protein_g: Math.round(targetProt * 0.25),
-      carbs_g: Math.round((targetKcal * 0.25 * 0.5) / 4),
-      fats_g: Math.round((targetKcal * 0.25 * 0.25) / 9),
-      serving_size_g: 350,
-      prep_time_min: 15,
-      ingredients: [
-        '3 adet yumurta',
-        '60g lor peyniri',
-        '50g yulaf ezmesi',
-        '5 adet zeytin',
-        'Domates, salatalık',
-      ],
-      rationale: 'Hedeflenen kas kazanımı ve tokluk hissi için zengin proteinli başlangıç.',
-      tags: ['Kahvaltı', 'Yüksek Protein', 'Enerji'],
-    },
-    {
-      slot: 'lunch',
-      category: 'lunch',
-      name: 'Izgara Tavuklu Basmati Pilav ve Mevsim Salata',
-      description: 'Temiz karbonhidrat ve sindirimi kolay yağsız tavuk göğsü kombinasyonu.',
-      calories: Math.round(targetKcal * 0.35),
-      protein_g: Math.round(targetProt * 0.35),
-      carbs_g: Math.round((targetKcal * 0.35 * 0.5) / 4),
-      fats_g: Math.round((targetKcal * 0.35 * 0.2) / 9),
-      serving_size_g: 450,
-      prep_time_min: 25,
-      ingredients: [
-        '180g tavuk göğsü',
-        '1 su bardağı pişmiş basmati pirinç',
-        '1 tatlı kaşığı zeytinyağı',
-        'Akdeniz yeşillikleri',
-      ],
-      rationale: 'Gün ortasında glikojen depolarını tazelemek ve kas onarımını desteklemek için.',
-      tags: ['Öğle Yemeği', 'Dengeli', 'Fit'],
-    },
-    {
-      slot: 'dinner',
-      category: 'dinner',
-      name: 'Fırında Sebzeli Somon / Köfte ve Fırın Patates',
-      description: 'Hafif ama besleyici, akşam saatlerinde sindirimi yormayan zengin tabak.',
-      calories: Math.round(targetKcal * 0.30),
-      protein_g: Math.round(targetProt * 0.30),
-      carbs_g: Math.round((targetKcal * 0.30 * 0.4) / 4),
-      fats_g: Math.round((targetKcal * 0.30 * 0.3) / 9),
-      serving_size_g: 400,
-      prep_time_min: 30,
-      ingredients: [
-        '160g somon veya yağsız köfte',
-        '1 adet orta boy fırınlanmış patates',
-        'Kuşkonmaz / Kabak',
-        '1 kase yoğurt',
-      ],
-      rationale: 'Gece boyunca protein sentezini sürdürecek sağlıklı yağ ve mineral desteği.',
-      tags: ['Akşam Yemeği', 'Omega 3', 'Glutensiz'],
-    },
-    {
-      slot: 'snack',
-      category: 'snack',
-      name: 'Muzlu ve Fıstık Ezmeli Yoğurt Kasesi',
-      description: 'Hızlıca hazırlanan, tatlı ihtiyacını temiz makrolarla karşılayan ara öğün.',
-      calories: Math.round(targetKcal * 0.10),
-      protein_g: Math.round(targetProt * 0.10),
-      carbs_g: Math.round((targetKcal * 0.10 * 0.6) / 4),
-      fats_g: Math.round((targetKcal * 0.10 * 0.25) / 9),
-      serving_size_g: 220,
-      prep_time_min: 5,
-      ingredients: [
-        '150g süzme yoğurt',
-        '1 adet yerli muz',
-        '1 tatlı kaşığı şekersiz fıstık ezmesi',
-        '1 tutam tarçın',
-      ],
-      rationale: 'Kan şekerini dengede tutarak antrenman öncesi veya sonrası metabolizmayı canlı tutar.',
-      tags: ['Ara Öğün', 'Pratik', 'Tatlı Krizine'],
-    },
-  ];
-}
-
-async function generateMeals({ user, excludeNames = [], language = 'tr' }) {
-  const isEn = String(language).toLowerCase().startsWith('en');
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey.trim().length === 0) {
-    console.warn('[mealGenerator] API Key bulunamadı, güvenli fallback üretiliyor.');
-    return generateFallbackMeals(user, language);
-  }
-
-  try {
-    let result = await tryOnce({ user, excludeNames, feedback: null, language });
-    if (result.ok && result.meals && result.meals.length === 4) {
-      return result.meals;
-    }
-
-    console.warn('[mealGenerator] 1. deneme başarısız:', result.reason, '→ 2. deneme yapılıyor...');
-    result = await tryOnce({
-      user,
-      excludeNames,
-      feedback: isEn
-        ? 'Please generate valid JSON containing EXACTLY 4 meals in English.'
-        : 'Lütfen TAM OLARAK 4 adet Türk öğünü içeren geçerli JSON üret.',
-      language,
-    });
-    if (result.ok && result.meals && result.meals.length === 4) {
-      return result.meals;
-    }
-  } catch (e) {
-    console.error('[mealGenerator Hatası]:', e.message);
-  }
-
-  console.log('[mealGenerator] Akıllı Fallback planı devreye girdi.');
-  return generateFallbackMeals(user, language);
-}
-
-async function tryOnce({ user, excludeNames, feedback, language }) {
-  let meals;
-  try {
-    meals = await callGemini({ user, excludeNames, feedback, language });
-  } catch (err) {
-    return { ok: false, reason: `api_error: ${err.message}` };
-  }
-  if (!meals || meals.length !== 4) {
-    return { ok: false, reason: 'bad_meal_count' };
-  }
-
-  return { ok: true, meals };
-}
-
-async function callGemini({ user, excludeNames, feedback, language }) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-  const prompt = buildPrompt(user, excludeNames, feedback, language);
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.5,
-          maxOutputTokens: 4096,
-          responseMimeType: 'application/json',
-          responseSchema: MEAL_SCHEMA,
-        },
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const txt = await res.text();
-      throw new Error(`HTTP ${res.status}: ${txt.slice(0, 150)}`);
-    }
-    const json = await res.json();
-    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error('empty_response');
-
-    let cleanText = text.replace(/```json/gi, '').replace(/```/gi, '').trim();
-    const parsed = JSON.parse(cleanText);
-    const arr = Array.isArray(parsed?.meals) ? parsed.meals : null;
-    if (!arr) return null;
-    return arr.map((m) => normalizeMeal(m, language)).filter(Boolean);
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function buildPrompt(user, excludeNames, feedback, language = 'tr') {
-  const isEn = String(language).toLowerCase().startsWith('en');
-  const dislikedList = Array.isArray(user.disliked_foods) ? user.disliked_foods.filter(Boolean) : [];
-  const medicalBlock = generateMedicalConstraints(user.health_conditions);
-
-  if (isEn) {
-    const goal = GOAL_EN[user.goal] || user.goal;
-    const activity = ACTIVITY_EN[user.activity_level] || user.activity_level;
-    const budget = user.budget ? `${user.budget} monthly` : 'not specified';
-
-    const excludeBlock = excludeNames.length
-      ? `\nRECENTLY SUGGESTED (DO NOT REPEAT):\n${excludeNames.map((n) => `- ${n}`).join('\n')}`
-      : '';
-
-    const dislikedRules = dislikedList.length
-      ? `\nDISLIKED FOODS (STRICTLY EXCLUDE):\n${dislikedList.map((d) => `- ${d}`).join('\n')}`
-      : '';
-
-    return [
-      'You are DietCo, an expert nutrition coach.',
-      'LANGUAGE RULE: All text fields (name, description, ingredients, rationale, tags) MUST be written in fluent ENGLISH.',
-      'Create a complete 1-day meal plan with 4 meals (breakfast, lunch, dinner, snack).',
-      '',
-      medicalBlock,
-      dislikedRules,
-      excludeBlock,
-      '',
-      'USER PROFILE:',
-      `- Daily Calorie Target: ~${user.calorie_target || 2500} kcal`,
-      `- Protein Target: ~${user.protein_target || 130} g`,
-      `- Carbs Target: ~${user.carbs_target || 300} g`,
-      `- Fats Target: ~${user.fats_target || 65} g`,
-      `- Goal: ${goal}`,
-      `- Activity Level: ${activity}`,
-      `- Budget: ${budget}`,
-      feedback ? `\nNOTE: ${feedback}` : '',
-      '',
-      'RULES:',
-      '1. Generate EXACTLY ONE meal per slot (breakfast, lunch, dinner, snack).',
-      '2. Meal names should be appetizing, practical, and accurate to the macro targets.',
-      '3. Provide 4-8 realistic ingredients in English.',
-      '4. Explain in 1 English sentence in "rationale" why this meal fits the user.',
-    ].join('\n');
-  }
-
-  const goal = GOAL_TR[user.goal] || user.goal;
-  const activity = ACTIVITY_TR[user.activity_level] || user.activity_level;
-  const budget = user.budget ? `${user.budget} TL aylık` : 'belirtilmemiş';
-
-  const excludeBlock = excludeNames.length
-    ? `\nSON ZAMANLARDA ÖNERİLEN (TEKRAR ETME):\n${excludeNames.map((n) => `- ${n}`).join('\n')}`
-    : '';
-
-  const dislikedRules = dislikedList.length
-    ? `\nSEVMEDİĞİ YİYECEKLER (KESİNLİKLE KULLANMA):\n${dislikedList.map((d) => `- ${d}`).join('\n')}`
-    : '';
-
-  return [
-    'Sen DietCo uygulamasının uzman Türk beslenme koçusun.',
-    'DİL KURALI: Tüm metin alanlarını (name, description, ingredients, rationale, tags) kesinlikle TÜRKÇE üret.',
-    'Kullanıcı için 4 öğünlük (breakfast, lunch, dinner, snack) tam 1 günlük beslenme planı oluştur.',
-    '',
-    medicalBlock,
-    dislikedRules,
-    excludeBlock,
-    '',
-    `KULLANICI BİLGİLERİ:`,
-    `- Günlük Kalori Hedefi: ~${user.calorie_target || 2500} kcal`,
-    `- Protein Hedefi: ~${user.protein_target || 130} g`,
-    `- Karbonhidrat Hedefi: ~${user.carbs_target || 300} g`,
-    `- Yağ Hedefi: ~${user.fats_target || 65} g`,
-    `- Hedef: ${goal}`,
-    `- Aktivite: ${activity}`,
-    `- Bütçe: ${budget}`,
-    feedback ? `\nNOT: ${feedback}` : '',
-    '',
-    'KURALLAR:',
-    '1. Her slot için (breakfast, lunch, dinner, snack) TAM BİRER adet öğün üret.',
-    '2. Yemek isimleri iştah açıcı ve Türk damak tadına uygun olsun.',
-    '3. ingredients alanında 4-8 maddelik gerçekçi malzeme listesi ver.',
-    '4. rationale alanında bu öğünün neden bu kullanıcıya uygun olduğunu 1 cümleyle açıkla.',
-  ].join('\n');
+  const profile = buildSafetyProfile(user);
+  return SLOTS.map((slot) => pickSafeFallback(slot, user, language, profile));
 }
 
 function normalizeMeal(m, language = 'tr') {
   if (!m || !m.slot || !m.name) return null;
   const slot = String(m.slot).toLowerCase();
-  if (!['breakfast', 'lunch', 'dinner', 'snack'].includes(slot)) return null;
+  if (!SLOTS.includes(slot)) return null;
   const isEn = String(language).toLowerCase().startsWith('en');
-
   return {
     slot,
     category: slot,
     name: String(m.name).trim().slice(0, 90),
     description: String(m.description || '').trim().slice(0, 280),
-    calories: Math.round(Number(m.calories) || 400),
-    protein_g: Math.round(Number(m.protein_g) || 20),
-    carbs_g: Math.round(Number(m.carbs_g) || 40),
-    fats_g: Math.round(Number(m.fats_g) || 12),
-    serving_size_g: Math.round(Number(m.serving_size_g) || 300),
-    prep_time_min: Math.round(Number(m.prep_time_min) || 20),
-    ingredients: Array.isArray(m.ingredients)
-      ? m.ingredients.map((x) => String(x).trim()).filter(Boolean)
-      : [],
+    calories: Math.max(0, Math.round(Number(m.calories) || 400)),
+    protein_g: Math.max(0, Math.round(Number(m.protein_g) || 20)),
+    carbs_g: Math.max(0, Math.round(Number(m.carbs_g) || 40)),
+    fats_g: Math.max(0, Math.round(Number(m.fats_g) || 12)),
+    serving_size_g: Math.max(0, Math.round(Number(m.serving_size_g) || 300)),
+    prep_time_min: Math.max(0, Math.round(Number(m.prep_time_min) || 20)),
+    ingredients: Array.isArray(m.ingredients) ? m.ingredients.map((x) => String(x).trim()).filter(Boolean).slice(0, 12) : [],
     rationale: String(m.rationale || '').trim().slice(0, 220),
-    tags: Array.isArray(m.tags)
-      ? m.tags.slice(0, 4).map(String)
-      : [isEn ? 'Balanced' : 'Dengeli'],
+    tags: Array.isArray(m.tags) ? m.tags.slice(0, 4).map(String) : [isEn ? 'Balanced' : 'Dengeli'],
   };
 }
 
-module.exports = { generateMeals, generateFallbackMeals };
+function buildPrompt(user, excludeNames, feedback, language, profile) {
+  const isEn = String(language).toLowerCase().startsWith('en');
+  const goal = (isEn ? GOAL_EN : GOAL_TR)[user.goal] || user.goal || (isEn ? 'healthy eating' : 'sağlıklı beslenme');
+  const budget = user.budget ? (isEn ? `${user.budget} TRY monthly` : `${user.budget} TL aylık`) : isEn ? 'not specified' : 'belirtilmemiş';
+  const safety = buildSafetyPromptBlock(profile, language);
+  const exclude = excludeNames.length
+    ? (isEn ? 'RECENTLY SUGGESTED (DO NOT REPEAT):\n' : 'SON ZAMANLARDA ÖNERİLEN (TEKRAR ETME):\n') + excludeNames.map((n) => `- ${n}`).join('\n')
+    : '';
+
+  if (isEn) {
+    return [
+      'You are DietCo, an expert nutrition coach.',
+      'LANGUAGE RULE: All text fields MUST be in fluent ENGLISH.',
+      'Create a complete 1-day plan with exactly 4 meals: breakfast, lunch, dinner, snack.',
+      '',
+      safety,
+      exclude,
+      '',
+      'USER PROFILE:',
+      `- Daily calories: ~${user.calorie_target || 2200} kcal`,
+      `- Protein: ~${user.protein_target || 120} g | Carbs: ~${user.carbs_target || 250} g | Fats: ~${user.fats_target || 65} g`,
+      `- Goal: ${goal}`,
+      `- Budget: ${budget}`,
+      feedback ? `NOTE: ${feedback}` : '',
+      '',
+      'RULES: exactly one meal per slot; 4–8 realistic ingredients with amounts; 1-sentence rationale; macros consistent with calories.',
+    ].join('\n');
+  }
+  return [
+    'Sen DietCo uygulamasının uzman Türk beslenme koçusun.',
+    'DİL KURALI: Tüm metin alanlarını kesinlikle TÜRKÇE üret.',
+    'Tam olarak 4 öğünlük (breakfast, lunch, dinner, snack) 1 günlük plan oluştur.',
+    '',
+    safety,
+    exclude,
+    '',
+    'KULLANICI BİLGİLERİ:',
+    `- Günlük kalori: ~${user.calorie_target || 2200} kcal`,
+    `- Protein: ~${user.protein_target || 120} g | Karbonhidrat: ~${user.carbs_target || 250} g | Yağ: ~${user.fats_target || 65} g`,
+    `- Hedef: ${goal}`,
+    `- Bütçe: ${budget}`,
+    feedback ? `NOT: ${feedback}` : '',
+    '',
+    'KURALLAR: Her slot için tam bir öğün; miktarlı 4–8 gerçekçi malzeme; 1 cümlelik gerekçe; makrolar kaloriyle tutarlı olsun.',
+  ].join('\n');
+}
+
+async function callGemini({ user, excludeNames, feedback, language, profile, timeoutMs }) {
+  const prompt = buildPrompt(user, excludeNames, feedback, language, profile);
+  const { json } = await generate({ contents: prompt, schema: MEAL_JSON_SCHEMA, timeoutMs, maxOutputTokens: 4096 });
+  const arr = Array.isArray(json?.meals) ? json.meals : [];
+  return arr.map((m) => normalizeMeal(m, language)).filter(Boolean);
+}
+
+/**
+ * Güvenli 4 öğün döndürür. Asla hata fırlatmaz.
+ * @returns {Promise<{meals: object[], source: 'ai'|'ai_partial'|'fallback'}>}
+ */
+async function generateSafeMeals({ user, excludeNames = [], language = 'tr', timeoutMs = 15000 }) {
+  const profile = buildSafetyProfile(user);
+  if (!isGeminiConfigured()) {
+    return { meals: generateFallbackMeals(user, language), source: 'fallback' };
+  }
+
+  const started = Date.now();
+  let aiMeals = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const remaining = timeoutMs - (Date.now() - started);
+    if (remaining < 3000) break;
+    try {
+      aiMeals = await callGemini({
+        user,
+        excludeNames,
+        language,
+        profile,
+        timeoutMs: remaining,
+        feedback:
+          attempt === 0
+            ? null
+            : String(language).startsWith('en')
+              ? 'Previous answer was invalid or violated the safety rules. Return EXACTLY 4 compliant meals.'
+              : 'Önceki yanıt geçersizdi veya güvenlik kurallarını ihlal etti. TAM 4 adet kurallara uygun öğün üret.',
+      });
+      const bySlotCount = new Set(aiMeals.map((m) => m.slot)).size;
+      const safeCount = aiMeals.filter((m) => findMealViolations(m, profile).length === 0).length;
+      if (bySlotCount === 4 && safeCount === 4) break;
+    } catch (err) {
+      console.warn(`[mealGenerator] Gemini denemesi ${attempt + 1} başarısız:`, err.code || err.message);
+    }
+  }
+
+  const result = [];
+  let replaced = 0;
+  for (const slot of SLOTS) {
+    const candidate = aiMeals.find((m) => m.slot === slot);
+    if (candidate && findMealViolations(candidate, profile).length === 0) {
+      result.push(candidate);
+    } else {
+      if (candidate) {
+        console.warn(`[mealGenerator] ${slot} öğünü güvenlik kontrolünden geçemedi →`, findMealViolations(candidate, profile).map((v) => v.term));
+      }
+      replaced++;
+      result.push(pickSafeFallback(slot, user, language, profile, excludeNames));
+    }
+  }
+  const source = replaced === 0 ? 'ai' : replaced === 4 ? 'fallback' : 'ai_partial';
+  return { meals: result, source };
+}
+
+// Geriye dönük uyumluluk
+async function generateMeals({ user, excludeNames = [], language = 'tr' }) {
+  const { meals } = await generateSafeMeals({ user, excludeNames, language });
+  return meals;
+}
+
+module.exports = {
+  SLOTS,
+  SLOT_SHARE,
+  generateMeals,
+  generateSafeMeals,
+  generateFallbackMeals,
+  pickSafeFallback,
+  normalizeMeal,
+};

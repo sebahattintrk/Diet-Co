@@ -172,7 +172,9 @@ const PLAN_TR = {
     errorTitle: 'Hata',
     unknownError: 'Bilinmeyen hata',
     upgradeSuccessTitle: 'Tebrikler! 🎉',
-    upgradeSuccessDesc: 'DietCo PRO aktif edildi. Tüm özellikler sınırsız!',
+    upgradeSuccessDesc: 'Aboneliğin aktif edildi. Günlük planların artık kesintisiz!',
+    planLoadErrorDesc: 'Bugünün planı şu an yüklenemedi. Aşağı çekerek tekrar dene.',
+    limitTitle: 'Günlük AI Limiti',
     upgradeErrorDesc: 'Üyelik yükseltilemedi: {{error}}',
     loggedTitle: '✅ Günlüğe Eklendi',
     loggedSuccessDesc: '{{food}} (+{{calories}} kcal) başarıyla kaydedildi!',
@@ -348,7 +350,9 @@ const PLAN_EN = {
     errorTitle: 'Error',
     unknownError: 'Unknown error',
     upgradeSuccessTitle: 'Congrats! 🎉',
-    upgradeSuccessDesc: 'DietCo PRO is now active. All features are unlimited!',
+    upgradeSuccessDesc: 'Your subscription is active. Daily plans are now uninterrupted!',
+    planLoadErrorDesc: 'Today’s plan could not be loaded. Pull down to try again.',
+    limitTitle: 'Daily AI Limit',
     upgradeErrorDesc: 'Could not upgrade membership: {{error}}',
     loggedTitle: '✅ Added to Log',
     loggedSuccessDesc: '{{food}} (+{{calories}} kcal) logged successfully!',
@@ -1062,7 +1066,6 @@ export function PlanScreen() {
 
   const user = useUserStore((s) => s.user);
   const userId = Number(user?.id) || 1;
-  const setPremium = useUserStore((s) => s.setPremium);
   const q = useMealPlan(userId);
 
   const enterOpacity = useRef(new Animated.Value(0)).current;
@@ -1090,11 +1093,13 @@ export function PlanScreen() {
   const [instantFocused, setInstantFocused] = useState(false);
 
   const isUserPro = Boolean(user?.is_premium || q.data?.isPro);
-  const trialDaysLeft = q.data?.trialDaysLeft !== undefined ? q.data.trialDaysLeft : 14;
+  const trialDaysLeft: number = typeof q.data?.trialDaysLeft === 'number' ? q.data.trialDaysLeft : 14;
 
+  // Aktif gün: Europe/Istanbul 03:00 kuralı (sunucuyla aynı) → UTC takvim günü
   const todayKey = new Date().toISOString().split('T')[0];
   const SHOPPING_STORAGE_KEY = `@fitintel_shopping_v2_${todayKey}_${userId}`;
-  const PLAN_CACHE_KEY = `@fitintel_mealplan_cache_${userId}_${currentLang}`;
+  // Önbellek yalnızca BUGÜNÜN sunucu planını tutar (dünkü veya başka kullanıcının planı gösterilmez)
+  const PLAN_CACHE_KEY = `@fitintel_mealplan_cache_v2_${userId}_${currentLang}_${todayKey}`;
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
 
   const categoryMeta = useMemo<Record<string, { label: string; icon: IconName; accent: string }>>(
@@ -1163,8 +1168,6 @@ export function PlanScreen() {
 
   const meals = useMemo(() => {
     let rawList: any[] = [];
-    const fallbackMeals =
-      currentLang === 'en' ? PLAN_EN.plan.defaultMeals : PLAN_TR.plan.defaultMeals;
 
     if (q.data?.meals && Array.isArray(q.data.meals) && q.data.meals.length > 0) {
       rawList = q.data.meals;
@@ -1199,8 +1202,10 @@ export function PlanScreen() {
       }
     }
 
-    if (rawList.length === 0) {
-      rawList = cachedMeals.length > 0 ? cachedMeals : fallbackMeals;
+    // Sunucu planı alınamazsa yalnızca bugünün önbelleği gösterilir. Kişiye özel olmayan
+    // sabit örnek menü ASLA gösterilmez (alerji / sağlık kısıtlarını ihlal edebilir).
+    if (rawList.length === 0 && cachedMeals.length > 0) {
+      rawList = cachedMeals;
     }
 
     return [...rawList].sort((a, b) => {
@@ -1339,22 +1344,15 @@ export function PlanScreen() {
     ]);
   };
 
+  // PaywallModal aboneliği sunucuda (RevenueCat) doğruladıktan SONRA çağırır.
   const handleUpgradeSuccess = async () => {
     try {
-      await api.post(
-        '/api/auth/upgrade',
-        { userId, language: currentLang },
-        { headers: { 'Accept-Language': currentLang } }
-      );
-      await setPremium();
+      await useUserStore.getState().refreshMe();
       Alert.alert(t('plan.upgradeSuccessTitle'), t('plan.upgradeSuccessDesc'));
       await q.refetch();
       await fetchDashboard();
     } catch (e: any) {
-      Alert.alert(
-        t('plan.errorTitle'),
-        t('plan.upgradeErrorDesc', { error: e?.message || '' })
-      );
+      Alert.alert(t('plan.errorTitle'), t('plan.upgradeErrorDesc', { error: e?.message || '' }));
     }
   };
 
@@ -1401,9 +1399,16 @@ export function PlanScreen() {
       await fetchDashboard();
       await q.refetch();
     } catch (err: any) {
+      const code = err?.response?.data?.code;
+      if (code === 'PRO_LIMIT_REACHED') {
+        Alert.alert(t('plan.limitTitle'), err?.response?.data?.error || '');
+        return;
+      }
       if (
-        err?.response?.data?.code === 'LIMIT_REACHED' ||
-        err?.response?.data?.code === 'TRIAL_EXPIRED'
+        code === 'LIMIT_REACHED' ||
+        code === 'DAILY_LIMIT_REACHED' ||
+        code === 'PLUS_LIMIT_REACHED' ||
+        code === 'TRIAL_EXPIRED'
       ) {
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -1455,9 +1460,16 @@ export function PlanScreen() {
       await fetchDashboard();
       Alert.alert(t('plan.customizeSuccessTitle'), t('plan.customizeSuccessDesc'));
     } catch (err: any) {
+      const code = err?.response?.data?.code;
+      if (code === 'PRO_LIMIT_REACHED') {
+        Alert.alert(t('plan.limitTitle'), err?.response?.data?.error || '');
+        return;
+      }
       if (
-        err?.response?.data?.code === 'LIMIT_REACHED' ||
-        err?.response?.data?.code === 'TRIAL_EXPIRED'
+        code === 'LIMIT_REACHED' ||
+        code === 'DAILY_LIMIT_REACHED' ||
+        code === 'PLUS_LIMIT_REACHED' ||
+        code === 'TRIAL_EXPIRED'
       ) {
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -1883,6 +1895,9 @@ export function PlanScreen() {
                   </FadeInUp>
 
                   {/* ── 4. Öğün Kartları ───────────────────────────────────── */}
+                  {meals.length === 0 && !q.isFetching && (
+                    <Text style={styles.planLoadError}>{t('plan.planLoadErrorDesc')}</Text>
+                  )}
                   <View style={{ gap: 16, marginTop: 12 }}>
                     {meals.map((m, idx) => {
                       const key = `${m.slot}-${m.id}`;
@@ -2287,6 +2302,7 @@ const styles = StyleSheet.create({
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
   expiredCard: { padding: 24, alignItems: 'center' },
   errorTitle: { color: C.textPrimary, fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  planLoadError: { marginTop: 12, fontSize: 13, color: '#B91C1C', textAlign: 'center', fontWeight: '600' },
   errorSub: { color: C.textMeta, fontSize: 13, marginTop: 8, textAlign: 'center', lineHeight: 19 },
   expiredLockIcon: {
     width: 68,

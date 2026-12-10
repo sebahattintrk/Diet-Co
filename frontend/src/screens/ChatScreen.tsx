@@ -34,7 +34,9 @@ import { useTranslation } from 'react-i18next';
 import { useUserStore, resolveSubscriptionTier, SubscriptionTier } from '@/store/userStore';
 import { useChat, type ChatMessage } from '@/api/queries';
 import { PaywallModal } from '@/components/PaywallModal';
+import { AiConsentModal } from '@/components/AiConsentModal';
 import { api } from '@/api/client';
+import { HEALTH_DISCLAIMER } from '@/constants/legal';
 import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 
 const { width, height } = Dimensions.get('window');
@@ -449,6 +451,7 @@ export function ChatScreen() {
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [paywallInitialTier, setPaywallInitialTier] = useState<'plus' | 'pro'>('pro');
+  const [consentVisible, setConsentVisible] = useState(false);
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -572,30 +575,18 @@ export function ChatScreen() {
     requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
   }, [messages.length, chat?.isPending, isSending]);
 
+  // PaywallModal, Plus/Pro yetkisini sunucuda (RevenueCat) doğruladıktan SONRA burayı çağırır.
   const handleUpgradeSuccess = async (tier?: SubscriptionTier) => {
     const resolved: 'plus' | 'pro' = tier === 'plus' ? 'plus' : 'pro';
     try {
-      await api.post(`/api/premium/upgrade/${userId}`, { tier: resolved });
-      if (typeof setSubscriptionTier === 'function') {
-        await setSubscriptionTier(resolved);
-      }
-      useUserStore.setState((prev: any) => ({
-        user: {
-          ...prev.user,
-          subscription_tier: resolved,
-          is_premium: true,
-          isPro: resolved === 'pro',
-        },
-      }));
+      await useUserStore.getState().refreshMe();
+      queryClient.invalidateQueries();
       Alert.alert(
         t('chat.upgradeSuccessTitle'),
         t('chat.upgradeSuccessDesc', { plan: resolved === 'plus' ? 'Plus' : 'Pro' })
       );
     } catch (e: any) {
-      Alert.alert(
-        t('chat.errorTitle'),
-        t('chat.upgradeErrorDesc', { error: e?.message || '' })
-      );
+      Alert.alert(t('chat.errorTitle'), t('chat.upgradeErrorDesc', { error: e?.message || '' }));
     }
   };
 
@@ -640,7 +631,8 @@ export function ChatScreen() {
         {
           message: content,
           userId,
-          history: currentMsgs.slice(-10),
+          // Sunucu, sohbet geçmişini ve 10 tur sınırını bu kimlikle veritabanından yönetir
+          sessionId: activeSessionId,
           language: currentLang,
         },
         {
@@ -714,31 +706,62 @@ export function ChatScreen() {
       const status = err?.response?.status;
       const errCode = err?.response?.data?.code;
       const errMsg = err?.response?.data?.error;
-
-      if (
-        status === 429 ||
-        errCode === 'DAILY_LIMIT_REACHED' ||
-        errCode === 'PLUS_LIMIT_REACHED' ||
-        errCode === 'PRO_LIMIT_REACHED' ||
-        status === 403 ||
-        errCode === 'TRIAL_EXPIRED' ||
-        errCode === 'LIMIT_REACHED'
-      ) {
+      const restoreDraft = () => {
         saveSessionsToStorage(
           sessions.map((s) => (s.id === activeSessionId ? { ...s, messages: currentMsgs } : s))
         );
         setDraft(content);
+      };
 
+      // Tek sohbette 10 tur sınırı (sunucu tarafında doğrulanır)
+      if (errCode === 'CHAT_TURN_LIMIT_REACHED') {
+        restoreDraft();
+        Alert.alert(t('chat.maxTurnsTitle'), errMsg || t('chat.maxTurnsDesc'), [
+          { text: t('chat.cancel'), style: 'cancel' },
+          { text: t('chat.startNewChatBtn'), onPress: startNewChat },
+        ]);
+        return;
+      }
+
+      // Üçüncü taraf AI veri paylaşımı izni yok
+      if (errCode === 'AI_CONSENT_REQUIRED') {
+        restoreDraft();
+        setConsentVisible(true);
+        return;
+      }
+
+      // Günlük limit / deneme süresi
+      if (
+        errCode === 'DAILY_LIMIT_REACHED' ||
+        errCode === 'PLUS_LIMIT_REACHED' ||
+        errCode === 'PRO_LIMIT_REACHED' ||
+        errCode === 'TRIAL_EXPIRED' ||
+        errCode === 'LIMIT_REACHED'
+      ) {
+        restoreDraft();
         try {
           Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Warning);
         } catch (_) {}
 
         if (errCode === 'PRO_LIMIT_REACHED') {
-          Alert.alert('Günlük Limit Doldu', errMsg || 'Bugünkü 30 DietCo Pro hakkınızı doldurdunuz.');
+          Alert.alert(t('chat.limitTitle', { defaultValue: currentLang === 'en' ? 'Daily Limit Reached' : 'Günlük Limit Doldu' }), errMsg || '');
         } else {
-          setPaywallInitialTier(errCode === 'PLUS_LIMIT_REACHED' ? 'pro' : 'plus');
+          setPaywallInitialTier(errCode === 'PLUS_LIMIT_REACHED' ? 'pro' : userTier === 'plus' ? 'pro' : 'plus');
           setPaywallVisible(true);
         }
+        return;
+      }
+
+      // AI yanıt veremedi → sunucu hakkı iade etti; kullanıcıya bildir
+      if (errCode === 'AI_UNAVAILABLE' || errCode === 'QUOTA_SERVICE_UNAVAILABLE' || status === 503) {
+        const withNotice: ExtendedChatMessage[] = [
+          ...newMessages,
+          { role: 'assistant', content: errMsg || t('chat.networkErrorReply', { name: firstName }) },
+        ];
+        saveSessionsToStorage(
+          updatedSessions.map((s) => (s.id === activeSessionId ? { ...s, messages: withNotice } : s))
+        );
+        setDraft(content);
         return;
       }
 
@@ -909,6 +932,8 @@ export function ChatScreen() {
                       <SuggestionCard key={idx} text={s} onPress={() => send(s)} />
                     ))}
                   </View>
+
+                  <Text style={styles.healthDisclaimer}>{HEALTH_DISCLAIMER[currentLang]}</Text>
                 </View>
               </ScrollView>
             ) : (
@@ -1033,6 +1058,16 @@ export function ChatScreen() {
             </ScrollView>
           </View>
         </Modal>
+
+        <AiConsentModal
+          visible={consentVisible}
+          onDone={(granted) => {
+            setConsentVisible(false);
+            if (granted && draft.trim()) {
+              setTimeout(() => send(draft), 300);
+            }
+          }}
+        />
 
         <PaywallModal
           visible={paywallVisible}
@@ -1391,6 +1426,14 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   newChatGlassText: { fontSize: 12, fontWeight: '700', color: '#059669' },
+  healthDisclaimer: {
+    marginTop: 18,
+    paddingHorizontal: 18,
+    fontSize: 11,
+    lineHeight: 16,
+    color: '#94A3B8',
+    textAlign: 'center',
+  },
   avatarGlow: {
     width: 34,
     height: 34,

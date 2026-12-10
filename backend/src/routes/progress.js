@@ -1,258 +1,166 @@
+// backend/src/routes/progress.js
 const express = require('express');
-const router = express.Router();
 const db = require('../db');
-const { GoogleGenAI } = require('@google/genai');
+const { ACTIVE_DATE_SQL, APP_TIME_ZONE } = require('../utils/time');
+const { generate, isGeminiConfigured } = require('../services/gemini');
+const { toList } = require('../services/healthFilter');
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const router = express.Router();
 
 function resolveLang(req) {
-  const raw =
-    req.body?.language ||
-    req.query?.lang ||
-    req.headers['accept-language'] ||
-    'tr';
+  const raw = req.body?.language || req.query?.lang || req.headers['accept-language'] || 'tr';
   return String(raw).toLowerCase().startsWith('en') ? 'en' : 'tr';
 }
 
-// GET /api/progress/:userId - Günlük, haftalık ve aylık besin özeti
+const LOCAL_TIME_SQL = `to_char(created_at AT TIME ZONE '${APP_TIME_ZONE}', 'HH24:MI')`;
+
+// DELETE /api/progress/meal/:id — yalnızca kendi kaydını silebilir
+// (/:userId'den ÖNCE tanımlanmalı ki "meal" bir userId gibi yakalanmasın)
+router.delete('/meal/:id', async (req, res) => {
+  const mealId = Number(req.params.id);
+  if (!mealId) return res.status(400).json({ error: 'Geçersiz öğün kimliği.' });
+  try {
+    const result = await db.query('DELETE FROM food_logs WHERE id = $1 AND user_id = $2 RETURNING *', [mealId, req.user.id]);
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Öğün bulunamadı.' });
+    return res.json({ success: true, message: 'Öğün başarıyla kaldırıldı.', deletedMeal: result.rows[0] });
+  } catch (error) {
+    console.error('Öğün silme hatası:', error.message);
+    return res.status(500).json({ error: 'Öğün silinirken hata oluştu.' });
+  }
+});
+
+// GET /api/progress/:userId — günlük, haftalık ve aylık özet (iPhone + Apple Watch)
 router.get('/:userId', async (req, res) => {
-  const userId = Number(req.params.userId) || 1;
+  const userId = req.user.id;
   const lang = resolveLang(req);
 
   try {
     const userRes = await db.query(
-      'SELECT calorie_target, protein_target, carbs_target, fats_target, goal, name FROM users WHERE id = $1',
+      'SELECT calorie_target, protein_target, carbs_target, fats_target, goal, name, weight_kg FROM users WHERE id = $1',
       [userId]
     );
     if (userRes.rows.length === 0) {
-      return res.status(404).json({
-        error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.',
-      });
+      return res.status(404).json({ error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.' });
     }
     const targets = userRes.rows[0];
 
-    const todayTotalsRes = await db.query(
-      `
-      SELECT 
-        COALESCE(SUM(calories), 0)::int AS total_calories,
-        COALESCE(SUM(protein_g), 0)::numeric(6,1) AS total_protein,
-        COALESCE(SUM(carbs_g), 0)::numeric(6,1) AS total_carbs,
-        COALESCE(SUM(fats_g), 0)::numeric(6,1) AS total_fats
-      FROM food_logs
-      WHERE user_id = $1 AND log_date = CURRENT_DATE
-    `,
-      [userId]
-    );
-
-    const todayMealsRes = await db.query(
-      `
-      SELECT id, food_name, calories, protein_g, carbs_g, fats_g, to_char(created_at, 'HH24:MI') as time
-      FROM food_logs
-      WHERE user_id = $1 AND log_date = CURRENT_DATE
-      ORDER BY created_at DESC
-    `,
-      [userId]
-    );
-
-    const weeklyTrendRes = await db.query(
-      `
-      SELECT 
-        log_date,
-        COALESCE(SUM(calories), 0)::int AS calories,
-        COALESCE(SUM(protein_g), 0)::numeric(6,1) AS protein
-      FROM food_logs
-      WHERE user_id = $1 AND log_date >= CURRENT_DATE - INTERVAL '6 days'
-      GROUP BY log_date
-      ORDER BY log_date ASC
-    `,
-      [userId]
-    );
-
-    const monthlyStatsRes = await db.query(
-      `
-      SELECT 
-        COUNT(DISTINCT log_date)::int AS logged_days,
-        COALESCE(AVG(day_cals), 0)::int AS avg_daily_calories,
-        COALESCE(AVG(day_pro), 0)::numeric(6,1) AS avg_daily_protein
-      FROM (
-        SELECT log_date, SUM(calories) as day_cals, SUM(protein_g) as day_pro
-        FROM food_logs
-        WHERE user_id = $1 AND log_date >= CURRENT_DATE - INTERVAL '30 days'
-        GROUP BY log_date
-      ) sub
-    `,
-      [userId]
-    );
+    const [totals, meals, weekly, monthly] = await Promise.all([
+      db.query(
+        `SELECT COALESCE(SUM(calories), 0)::int AS total_calories,
+                COALESCE(SUM(protein_g), 0)::numeric(7,1) AS total_protein,
+                COALESCE(SUM(carbs_g), 0)::numeric(7,1) AS total_carbs,
+                COALESCE(SUM(fats_g), 0)::numeric(7,1) AS total_fats
+           FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL}`,
+        [userId]
+      ),
+      db.query(
+        `SELECT id, food_name, calories, protein_g, carbs_g, fats_g, ${LOCAL_TIME_SQL} AS time
+           FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL}
+          ORDER BY created_at DESC`,
+        [userId]
+      ),
+      db.query(
+        `SELECT log_date, COALESCE(SUM(calories), 0)::int AS calories, COALESCE(SUM(protein_g), 0)::numeric(7,1) AS protein
+           FROM food_logs WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '6 days'
+          GROUP BY log_date ORDER BY log_date ASC`,
+        [userId]
+      ),
+      db.query(
+        `SELECT COUNT(DISTINCT log_date)::int AS logged_days,
+                COALESCE(AVG(day_cals), 0)::int AS avg_daily_calories,
+                COALESCE(AVG(day_pro), 0)::numeric(7,1) AS avg_daily_protein
+           FROM (
+             SELECT log_date, SUM(calories) AS day_cals, SUM(protein_g) AS day_pro
+               FROM food_logs WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '30 days'
+              GROUP BY log_date
+           ) sub`,
+        [userId]
+      ),
+    ]);
 
     return res.json({
       targets,
-      today: {
-        totals: todayTotalsRes.rows[0],
-        meals: todayMealsRes.rows,
-      },
-      weeklyTrend: weeklyTrendRes.rows,
-      monthlyStats: monthlyStatsRes.rows[0],
+      today: { totals: totals.rows[0], meals: meals.rows },
+      weeklyTrend: weekly.rows,
+      monthlyStats: monthly.rows[0],
     });
   } catch (error) {
-    console.error('Progress API Error:', error);
-    return res.status(500).json({
-      error: lang === 'en' ? 'Could not fetch progress data.' : 'Gelişim verisi alınamadı.',
-    });
+    console.error('Progress API Error:', error.message);
+    return res.status(500).json({ error: lang === 'en' ? 'Could not fetch progress data.' : 'Gelişim verisi alınamadı.' });
   }
 });
 
-// POST /api/progress/:userId/ai-report - Günlük, haftalık veya aylık koç raporu
+// POST /api/progress/:userId/ai-report  body: { period: 'daily' | 'weekly' | 'monthly' }
 router.post('/:userId/ai-report', async (req, res) => {
-  const userId = Number(req.params.userId) || 1;
-  const { period } = req.body; // 'daily' | 'weekly' | 'monthly'
+  const userId = req.user.id;
   const lang = resolveLang(req);
+  const period = ['daily', 'weekly', 'monthly'].includes(req.body?.period) ? req.body.period : 'daily';
 
   try {
-    const userRes = await db.query(
-      'SELECT name, goal, calorie_target, protein_target FROM users WHERE id = $1',
-      [userId]
-    );
-    if (userRes.rows.length === 0) {
-      return res.status(404).json({
-        error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.',
+    const uRes = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+    const u = uRes.rows[0];
+    if (!u) return res.status(404).json({ error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.' });
+
+    if (!u.ai_consent_at) {
+      return res.status(403).json({
+        error: lang === 'en' ? 'Please allow AI processing in Profile → Privacy to generate reports.' : 'Rapor için Profil → Gizlilik bölümünden AI işleme iznini vermelisin.',
+        code: 'AI_CONSENT_REQUIRED',
       });
     }
-    const u = userRes.rows[0];
+    if (!isGeminiConfigured()) {
+      return res.status(503).json({ error: lang === 'en' ? 'AI service unavailable.' : 'AI servisi şu an kullanılamıyor.', code: 'AI_UNAVAILABLE' });
+    }
 
-    let prompt = '';
-
+    let dataBlock;
     if (period === 'daily') {
-      const todayTotalsRes = await db.query(
-        `
-        SELECT COALESCE(SUM(calories), 0)::int AS total_calories,
-               COALESCE(SUM(protein_g), 0)::numeric(6,1) AS total_protein,
-               COALESCE(SUM(carbs_g), 0)::numeric(6,1) AS total_carbs,
-               COALESCE(SUM(fats_g), 0)::numeric(6,1) AS total_fats
-        FROM food_logs
-        WHERE user_id = $1 AND log_date = CURRENT_DATE
-      `,
-        [userId]
-      );
-
-      const todayMealsRes = await db.query(
-        `
-        SELECT food_name, calories, protein_g, carbs_g, fats_g, to_char(created_at, 'HH24:MI') as time
-        FROM food_logs
-        WHERE user_id = $1 AND log_date = CURRENT_DATE
-        ORDER BY created_at ASC
-      `,
-        [userId]
-      );
-
-      const totals = todayTotalsRes.rows[0];
-      const calRemaining = Math.max(0, u.calorie_target - totals.total_calories);
-      const proRemaining = Math.max(0, Number(u.protein_target) - Number(totals.total_protein));
-
-      prompt =
-        lang === 'en'
-          ? `
-LANGUAGE RULE: Write the entire report strictly in fluent ENGLISH.
-Client: ${u.name} | Goal: ${u.goal}
-Daily Target: ${u.calorie_target} kcal, ${u.protein_target}g Protein
-Consumed Today: ${totals.total_calories} kcal, ${totals.total_protein}g Protein
-Remaining Need: ${calRemaining} kcal, ${proRemaining.toFixed(1)}g Protein
-Meals Logged Today: ${JSON.stringify(todayMealsRes.rows)}
-
-Task: Provide an instant, actionable daily nutrition coach evaluation in English using these exact bulleted bold section headers:
-* **Daily Summary**: Warmly summarize today's progress toward their goal.
-* **Remaining Need**: Clearly state the remaining calorie and protein gap.
-* **Meal Recommendation**: Suggest 1 practical, budget-friendly meal for the rest of the day that closes the exact remaining macro gap.
-* **Reminder**: End with a brief hydration and recovery reminder. Keep each section concise.
-`
-          : `
-DİL KURALI: Raporun tamamını kesinlikle akıcı TÜRKÇE yaz.
-Danışan: ${u.name} | Hedef: ${u.goal}
-Günlük Hedef: ${u.calorie_target} kcal, ${u.protein_target}g Protein
-Bugün Alınan: ${totals.total_calories} kcal, ${totals.total_protein}g Protein
-Kalan İhtiyaç: ${calRemaining} kcal, ${proRemaining.toFixed(1)}g Protein
-Bugün Tüketilen Öğünler: ${JSON.stringify(todayMealsRes.rows)}
-
-Görev: Danışanına bugünkü beslenme durumuna dair anlık bir gün sonu/ara durum koç değerlendirmesi yap.
-1. Hedefe göre bugünkü ilerlemesini samimi bir dille özetle.
-2. Kalan kalori ve protein açığını net söyle.
-3. Günün geri kalanı (akşam yemeği veya ara öğün) için bütçe dostu, tam kalan açığı kapatacak pratik 1 yemek tavsiyesi ver.
-4. Su ve dinlenme hatırlatmasıyla bitir. Madde madde ve hap bilgi niteliğinde olsun.
-`;
+      const [t, m] = await Promise.all([
+        db.query(
+          `SELECT COALESCE(SUM(calories),0)::int AS total_calories, COALESCE(SUM(protein_g),0)::numeric(7,1) AS total_protein
+             FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL}`,
+          [userId]
+        ),
+        db.query(
+          `SELECT food_name, calories, protein_g, carbs_g, fats_g, ${LOCAL_TIME_SQL} AS time
+             FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL} ORDER BY created_at ASC`,
+          [userId]
+        ),
+      ]);
+      const totals = t.rows[0];
+      const calRemaining = Math.max(0, Number(u.calorie_target || 0) - Number(totals.total_calories));
+      const proRemaining = Math.max(0, Number(u.protein_target || 0) - Number(totals.total_protein));
+      dataBlock = `Daily target: ${u.calorie_target} kcal, ${u.protein_target} g protein
+Consumed today: ${totals.total_calories} kcal, ${totals.total_protein} g protein
+Remaining: ${calRemaining} kcal, ${proRemaining.toFixed(1)} g protein
+Meals today: ${JSON.stringify(m.rows)}`;
     } else {
       const days = period === 'monthly' ? 30 : 7;
-      const logsRes = await db.query(
-        `
-        SELECT log_date, SUM(calories) as calories, SUM(protein_g) as protein
-        FROM food_logs
-        WHERE user_id = $1 AND log_date >= CURRENT_DATE - ($2 || ' days')::interval
-        GROUP BY log_date
-        ORDER BY log_date ASC
-      `,
+      const logs = await db.query(
+        `SELECT log_date, SUM(calories)::int AS calories, SUM(protein_g)::numeric(7,1) AS protein
+           FROM food_logs WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - ($2 || ' days')::interval
+          GROUP BY log_date ORDER BY log_date ASC`,
         [userId, days]
       );
-
-      prompt =
-        lang === 'en'
-          ? `
-LANGUAGE RULE: Write the entire report strictly in fluent ENGLISH.
-Client: ${u.name} | Goal: ${u.goal} (Daily Target: ${u.calorie_target} kcal, ${u.protein_target}g Protein)
-Last ${days} days intake breakdown:
-${JSON.stringify(logsRes.rows)}
-
-Task: Write a warm, professional ${period === 'monthly' ? 'monthly' : 'weekly'} coach summary in English using bulleted bold headers (* **Summary**, * **Consistency Score**, * **Key Recommendations**):
-- Give a consistency score toward their goal.
-- Provide the 2 most critical strategic recommendations for the upcoming period.
-`
-          : `
-DİL KURALI: Raporun tamamını kesinlikle akıcı TÜRKÇE yaz.
-Danışan: ${u.name} | Hedef: ${u.goal} (Günlük Hedef: ${u.calorie_target} kcal, ${u.protein_target}g Protein)
-Son ${days} günlük tüketim dökümü:
-${JSON.stringify(logsRes.rows)}
-
-Görev: Bu verilere dayanarak danışanına samimi, profesyonel bir ${period === 'monthly' ? 'aylık' : 'haftalık'} koç özeti çıkar.
-- Hedefe tutarlılık puanı ver.
-- Önümüzdeki dönem için en kritik 2 stratejik tavsiyeyi yaz.
-`;
+      dataBlock = `Daily target: ${u.calorie_target} kcal, ${u.protein_target} g protein
+Last ${days} days: ${JSON.stringify(logs.rows)}`;
     }
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: prompt,
-    });
+    const instruction =
+      lang === 'en'
+        ? `You are DietCo, a nutrition coach. Write the whole ${period} report in fluent ENGLISH with bold bullet headers (Summary, Remaining Need / Consistency, Recommendation, Reminder). Keep it concise. Respect any allergies/conditions: ${u.health_conditions || 'none'}; allergies: ${toList(u.allergies).join(', ') || 'none'}; disliked: ${toList(u.disliked_foods).join(', ') || 'none'}. Never diagnose.`
+        : `Sen DietCo beslenme koçusun. ${period === 'daily' ? 'Günlük' : period === 'weekly' ? 'Haftalık' : 'Aylık'} raporu tamamen akıcı TÜRKÇE, kalın madde başlıklarıyla (Özet, Kalan İhtiyaç / Tutarlılık, Öneri, Hatırlatma) ve kısa yaz. Sağlık durumu: ${u.health_conditions || 'yok'}; alerjiler: ${toList(u.allergies).join(', ') || 'yok'}; sevmediği besinler: ${toList(u.disliked_foods).join(', ') || 'yok'} — bunlara kesinlikle uy. Asla teşhis koyma.`;
 
-    return res.json({ report: response.text });
+    const { text } = await generate({
+      contents: `${instruction}\n\nClient: ${u.name || ''} | Goal: ${u.goal || ''}\n${dataBlock}`,
+      timeoutMs: 22000,
+      maxOutputTokens: 1200,
+    });
+    return res.json({ report: text });
   } catch (error) {
-    console.error('AI Report Error:', error);
-    return res.status(500).json({
-      error:
-        (lang === 'en' ? 'Could not generate report: ' : 'Rapor üretilemedi: ') + error.message,
+    console.error('AI Report Error:', error.code || error.message);
+    return res.status(503).json({
+      error: lang === 'en' ? 'Could not generate the report right now. Please try again.' : 'Rapor şu an üretilemedi. Lütfen tekrar dene.',
+      code: 'AI_UNAVAILABLE',
     });
-  }
-});
-
-// DELETE /meal/:id
-router.delete('/meal/:id', async (req, res) => {
-  const mealId = Number(req.params.id);
-
-  if (!mealId || isNaN(mealId)) {
-    return res.status(400).json({ error: 'Geçersiz öğün kimliği.' });
-  }
-
-  try {
-    const result = await db.query('DELETE FROM food_logs WHERE id = $1 RETURNING *', [mealId]);
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Öğün bulunamadı.' });
-    }
-
-    return res.json({
-      success: true,
-      message: 'Öğün başarıyla kaldırıldı.',
-      deletedMeal: result.rows[0],
-    });
-  } catch (error) {
-    console.error('Öğün silme hatası:', error);
-    return res.status(500).json({ error: 'Öğün silinirken hata oluştu: ' + error.message });
   }
 });
 

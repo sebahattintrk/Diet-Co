@@ -1,12 +1,18 @@
 {
   "name": "fitintel-backend",
-  "version": "0.1.0",
-  "description": "FitIntel REST API – Express + PostgreSQL",
+  "version": "1.1.0",
+  "description": "DietCo REST API – Express + PostgreSQL + Gemini + RevenueCat",
   "main": "src/index.js",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-    "db:reset": "node scripts/db-reset.js"
+    "db:migrate": "node scripts/db-migrate.js",
+    "db:reset": "node scripts/db-reset.js",
+    "subscriptions:reconcile": "node scripts/reconcile-subscriptions.js"
   },
   "dependencies": {
     "@google/genai": "^2.21.0",

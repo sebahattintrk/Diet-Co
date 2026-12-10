@@ -1,71 +1,105 @@
--- FitIntel schema
--- Run with: psql $DATABASE_URL -f sql/schema.sql
+-- DietCo / FitIntel — kanonik veritabanı şeması (PostgreSQL 13+)
+-- ÖNEMLİ: Bu dosya YIKICI DEĞİLDİR. Hiçbir tabloyu DROP etmez, tekrar tekrar
+-- çalıştırılabilir (idempotent). Canlı veritabanında güvenle çalışır.
+-- Mevcut (eski) veritabanlarındaki eksik kolonlar için ayrıca sql/migration.sql çalıştırılır.
+--
+-- Çalıştırma:  npm run db:migrate   (schema.sql + migration.sql sırasıyla uygulanır)
 
-DROP TABLE IF EXISTS daily_logs CASCADE;
-DROP TABLE IF EXISTS meal_plans CASCADE;
-DROP TABLE IF EXISTS meals CASCADE;
-DROP TABLE IF EXISTS supplements CASCADE;
-DROP TABLE IF EXISTS users CASCADE;
+CREATE TABLE IF NOT EXISTS users (
+  id                      SERIAL PRIMARY KEY,
+  name                    TEXT,
+  email                   TEXT,
+  password_hash           TEXT,
+  auth_provider           TEXT DEFAULT 'email',
+  google_sub              TEXT,
+  apple_sub               TEXT,
+  apple_refresh_token     TEXT,
+  is_admin                BOOLEAN DEFAULT FALSE,
 
-CREATE TABLE users (
-  id              SERIAL PRIMARY KEY,
-  name            TEXT,
-  age             INT  NOT NULL,
-  gender          TEXT NOT NULL CHECK (gender IN ('male','female','other')),
-  weight_kg       NUMERIC(5,2) NOT NULL,
-  height_cm       NUMERIC(5,2) NOT NULL,
-  activity_level  TEXT NOT NULL CHECK (activity_level IN ('sedentary','light','moderate','active','very_active')),
-  goal            TEXT NOT NULL CHECK (goal IN ('fat_loss','muscle_gain','recomp')),
-  budget          NUMERIC(8,2) DEFAULT 0,
-  disliked_foods  TEXT[] DEFAULT '{}',
-  bmr               INT,
-  tdee              INT,
-  calorie_target    INT,
-  protein_target    INT,
-  carbs_target      INT,
-  fats_target       INT,
-  starting_waist_cm NUMERIC(5,2),
-  -- Optional target weight for the goal-simulation feature. NULL = user hasn't
-  -- set one yet; the UI prompts for it on first simulator open.
-  target_weight_kg  NUMERIC(5,2),
-  -- Premium gate. Default TRUE during development so every user can exercise the
-  -- automation features. Flip to FALSE before App Store launch; the iOS IAP
-  -- callback will set it back to TRUE on purchase.
-  is_premium        BOOLEAN DEFAULT TRUE,
-  created_at        TIMESTAMPTZ DEFAULT NOW()
+  -- Abonelik (tek doğruluk kaynağı: RevenueCat → /api/subscription/sync + webhook)
+  is_premium              BOOLEAN DEFAULT FALSE,
+  subscription_tier       VARCHAR(20) DEFAULT 'free',
+  subscription_source     TEXT,
+  subscription_product_id TEXT,
+  subscription_expires_at TIMESTAMPTZ,
+  subscription_synced_at  TIMESTAMPTZ,
+  premium_expires_at      TIMESTAMPTZ,
+  trial_ends_at           TIMESTAMPTZ,
+  revenuecat_app_user_id  TEXT,
+
+  -- Üçüncü taraf yapay zekâ (Google Gemini) ile veri paylaşımı için açık rıza (App Store 5.1.2(i))
+  ai_consent_at           TIMESTAMPTZ,
+  language                TEXT DEFAULT 'tr',
+
+  -- Profil
+  goal                    TEXT,
+  gender                  TEXT,
+  birth_date              DATE,
+  age                     INT,
+  height_cm               NUMERIC(5,2),
+  weight_kg               NUMERIC(5,2),
+  target_weight_kg        NUMERIC(5,2),
+  waist_cm                NUMERIC(5,2),
+  starting_waist_cm       NUMERIC(5,2),
+  arm_cm                  NUMERIC(5,2),
+  shoulder_cm             NUMERIC(5,2),
+  right_leg_cm            NUMERIC(5,2),
+  left_leg_cm             NUMERIC(5,2),
+  chest_cm                NUMERIC(5,2),
+  hip_cm                  NUMERIC(5,2),
+  workout_days_per_week   INT DEFAULT 0,
+  workout_hours_per_day   NUMERIC(4,2) DEFAULT 1.0,
+  occupation              TEXT,
+  work_activity_level     TEXT DEFAULT 'sedentary',
+  activity_level          TEXT,
+
+  -- Sağlık / güvenlik
+  health_conditions       TEXT DEFAULT '',
+  allergies               TEXT[] DEFAULT '{}',
+  disliked_foods          TEXT[] DEFAULT '{}',
+  budget                  NUMERIC(10,2),
+
+  -- Hedefler
+  bmr                     INT,
+  tdee                    INT,
+  calorie_target          INT,
+  protein_target          INT,
+  carbs_target            INT,
+  fats_target             INT,
+
+  -- Eski sayaç kolonları (geriye dönük uyumluluk; artık ai_usage tablosu kullanılır)
+  daily_ai_count          INT DEFAULT 0,
+  last_ai_date            DATE,
+
+  is_onboarded            BOOLEAN DEFAULT TRUE,
+  created_at              TIMESTAMPTZ DEFAULT NOW(),
+  updated_at              TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE meals (
+CREATE TABLE IF NOT EXISTS meals (
   id              SERIAL PRIMARY KEY,
   name            TEXT NOT NULL UNIQUE,
-  category        TEXT NOT NULL CHECK (category IN ('breakfast','lunch','dinner','snack')),
+  category        TEXT NOT NULL,
   calories        INT  NOT NULL,
-  protein_g       NUMERIC(5,1) NOT NULL,
-  carbs_g         NUMERIC(5,1) NOT NULL,
-  fats_g          NUMERIC(5,1) NOT NULL,
+  protein_g       NUMERIC(6,1) NOT NULL,
+  carbs_g         NUMERIC(6,1) NOT NULL,
+  fats_g          NUMERIC(6,1) NOT NULL,
   description     TEXT,
   image_url       TEXT,
   tags            TEXT[] DEFAULT '{}',
-  -- Added in v0.2: portion realism + practical metadata
-  serving_size_g  NUMERIC(5,1),                -- estimated grams per portion
-  prep_time_min   INT,                         -- minutes to prepare
-  ingredients     TEXT[] DEFAULT '{}'          -- simple Turkish ingredient names
+  serving_size_g  NUMERIC(6,1),
+  prep_time_min   INT,
+  ingredients     TEXT[] DEFAULT '{}'
 );
 
-CREATE TABLE meal_plans (
+CREATE TABLE IF NOT EXISTS meal_plans (
   id                  SERIAL PRIMARY KEY,
   user_id             INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   plan_date           DATE NOT NULL,
-  -- Optional pointer into the meals catalog (used when the meal came from fallback RANDOM picking).
-  -- AI-generated plans may have NULL ids; the snapshot column is authoritative.
-  -- ON DELETE SET NULL so we can churn the catalog without breaking historical plans
-  -- (the snapshot column carries the actual user-facing data).
   breakfast_id        INT REFERENCES meals(id) ON DELETE SET NULL,
   lunch_id            INT REFERENCES meals(id) ON DELETE SET NULL,
   dinner_id           INT REFERENCES meals(id) ON DELETE SET NULL,
   snack_id            INT REFERENCES meals(id) ON DELETE SET NULL,
-  -- Per-meal snapshot (name, calories, macros, description, tags). Frozen at plan creation
-  -- so later catalog edits don't retro-actively change a user's historical plan.
   breakfast_snapshot  JSONB,
   lunch_snapshot      JSONB,
   dinner_snapshot     JSONB,
@@ -74,11 +108,12 @@ CREATE TABLE meal_plans (
   lunch_done          BOOLEAN DEFAULT FALSE,
   dinner_done         BOOLEAN DEFAULT FALSE,
   snack_done          BOOLEAN DEFAULT FALSE,
+  language            TEXT DEFAULT 'tr',
   created_at          TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE (user_id, plan_date)
 );
 
-CREATE TABLE daily_logs (
+CREATE TABLE IF NOT EXISTS daily_logs (
   id              SERIAL PRIMARY KEY,
   user_id         INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   log_date        DATE NOT NULL,
@@ -89,63 +124,137 @@ CREATE TABLE daily_logs (
   protein_eaten   INT DEFAULT 0,
   compliance      INT DEFAULT 0,
   created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE (user_id, log_date)
 );
 
-CREATE TABLE supplements (
-  id                 SERIAL PRIMARY KEY,
-  brand              TEXT NOT NULL,
-  product_name       TEXT NOT NULL,
-  category           TEXT NOT NULL,
-  protein_per_serving NUMERIC(5,1),
-  serving_size_g     NUMERIC(5,1),
-  servings_per_pack  INT,
-  price              NUMERIC(8,2) NOT NULL,
-  currency           TEXT DEFAULT 'TRY',
-  quality_score      NUMERIC(3,1) NOT NULL,
-  price_performance  NUMERIC(4,2) NOT NULL,
-  image_url          TEXT,
-  tags               TEXT[] DEFAULT '{}'
+CREATE TABLE IF NOT EXISTS food_logs (
+  id          SERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  food_name   TEXT NOT NULL,
+  calories    INT DEFAULT 0,
+  protein_g   NUMERIC(7,1) DEFAULT 0,
+  carbs_g     NUMERIC(7,1) DEFAULT 0,
+  fats_g      NUMERIC(7,1) DEFAULT 0,
+  log_date    DATE NOT NULL,
+  source      TEXT DEFAULT 'ai_chat',
+  session_id  TEXT,
+  created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Premium: weekly waist-area progress photos. The image itself is stored on disk
--- under backend/uploads/users/<user_id>/<filename>; this row tracks metadata.
-CREATE TABLE progress_photos (
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id          SERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id  TEXT,
+  message     TEXT NOT NULL,
+  sender      TEXT NOT NULL,
+  created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Günlük yapay zekâ kullanım sayacı (03:00 Europe/Istanbul gün kuralı)
+CREATE TABLE IF NOT EXISTS ai_usage (
+  user_id        INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  usage_date     DATE NOT NULL,
+  chats_started  INT NOT NULL DEFAULT 0,
+  messages_sent  INT NOT NULL DEFAULT 0,
+  updated_at     TIMESTAMPTZ DEFAULT NOW(),
+  PRIMARY KEY (user_id, usage_date)
+);
+
+-- Sohbet (oturum) başına tur sayacı — tek sohbette en fazla 10 kullanıcı mesajı
+CREATE TABLE IF NOT EXISTS ai_turns (
+  id                 SERIAL PRIMARY KEY,
+  user_id            INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id         TEXT NOT NULL,
+  turn_count         INT NOT NULL DEFAULT 0,
+  last_charged_date  DATE,
+  created_at         TIMESTAMPTZ DEFAULT NOW(),
+  updated_at         TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (user_id, session_id)
+);
+
+-- Destek / geri bildirim mesajları (artık chat_messages tablosunu ve AI kotasını kirletmez)
+CREATE TABLE IF NOT EXISTS support_messages (
+  id          SERIAL PRIMARY KEY,
+  user_id     INT REFERENCES users(id) ON DELETE SET NULL,
+  name        TEXT,
+  email       TEXT,
+  subject     TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- RevenueCat webhook kayıtları (tekrar eden olayları idempotent işlemek için)
+CREATE TABLE IF NOT EXISTS subscription_events (
+  id           SERIAL PRIMARY KEY,
+  event_id     TEXT UNIQUE,
+  user_id      INT REFERENCES users(id) ON DELETE SET NULL,
+  app_user_id  TEXT,
+  event_type   TEXT,
+  environment  TEXT,
+  payload      JSONB,
+  created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id            SERIAL PRIMARY KEY,
+  code          TEXT NOT NULL UNIQUE,
+  days_granted  INT DEFAULT 30,
+  max_uses      INT,
+  used_count    INT DEFAULT 0,
+  is_active     BOOLEAN DEFAULT TRUE,
+  created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS coupon_usages (
+  id         SERIAL PRIMARY KEY,
+  user_id    INT REFERENCES users(id) ON DELETE CASCADE,
+  coupon_id  INT REFERENCES coupons(id) ON DELETE CASCADE,
+  used_at    TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (user_id, coupon_id)
+);
+
+CREATE TABLE IF NOT EXISTS supplements (
+  id                  SERIAL PRIMARY KEY,
+  brand               TEXT NOT NULL,
+  product_name        TEXT NOT NULL,
+  category            TEXT NOT NULL,
+  protein_per_serving NUMERIC(5,1),
+  serving_size_g      NUMERIC(5,1),
+  servings_per_pack   INT,
+  price               NUMERIC(8,2) NOT NULL,
+  currency            TEXT DEFAULT 'TRY',
+  quality_score       NUMERIC(3,1) NOT NULL,
+  price_performance   NUMERIC(4,2) NOT NULL,
+  image_url           TEXT,
+  tags                TEXT[] DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS progress_photos (
   id              SERIAL PRIMARY KEY,
   user_id         INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   photo_date      DATE NOT NULL DEFAULT CURRENT_DATE,
-  file_path       TEXT NOT NULL,        -- relative path, e.g. "users/1/abc.jpg"
-  waist_cm        NUMERIC(5,2),         -- optional measurement entered with photo
+  file_path       TEXT NOT NULL,
+  waist_cm        NUMERIC(5,2),
   notes           TEXT,
-  -- Cached AI vision analysis. Computed lazily on first request for each new photo
-  -- so we don't pay Gemini cost every time the gallery is opened.
   ai_analysis     TEXT,
   ai_analysis_at  TIMESTAMPTZ,
   created_at      TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Premium: Fotoğraflı Öğün Tahmini.
--- User snaps a meal photo, multimodal Gemini estimates macros, optionally user corrects.
--- Stored for both UX (history) and future ML refinement of the estimator.
-CREATE TABLE meal_photos (
+CREATE TABLE IF NOT EXISTS meal_photos (
   id                  SERIAL PRIMARY KEY,
   user_id             INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   photo_date          DATE NOT NULL DEFAULT CURRENT_DATE,
-  file_path           TEXT NOT NULL,           -- "users/<id>/meals/<file>.jpg"
+  file_path           TEXT NOT NULL,
   ai_label            TEXT,
   estimated_kcal      INT,
   estimated_protein_g NUMERIC(5,1),
   estimated_carbs_g   NUMERIC(5,1),
   estimated_fats_g    NUMERIC(5,1),
   ai_notes            TEXT,
-  -- User overrides (optional, used to teach the model later)
   user_label          TEXT,
   user_kcal           INT,
   user_protein_g      NUMERIC(5,1),
   created_at          TIMESTAMPTZ DEFAULT NOW()
 );
-
-CREATE INDEX idx_daily_logs_user_date ON daily_logs(user_id, log_date DESC);
-CREATE INDEX idx_meal_plans_user_date ON meal_plans(user_id, plan_date DESC);
-CREATE INDEX idx_progress_photos_user_date ON progress_photos(user_id, photo_date DESC);
-CREATE INDEX idx_meal_photos_user_date ON meal_photos(user_id, created_at DESC);

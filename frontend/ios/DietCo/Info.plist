@@ -19,7 +19,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.3</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleURLTypes</key>
@@ -34,11 +34,9 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>27</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>LSMinimumSystemVersion</key>
-	<string>12.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -50,8 +48,6 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Öğünlerinizin fotoğrafını çekip kalori ve besin değerlerini analiz etmek için kamera erişimi gereklidir.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Sesli öğün kaydı ve koçluk asistanı ile konuşabilmeniz için mikrofon erişimi gereklidir.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Galerinizdeki yemek fotoğraflarını seçip analiz etmek için fotoğraf erişimi gereklidir.</string>
 	<key>RCTMetroPort</key>

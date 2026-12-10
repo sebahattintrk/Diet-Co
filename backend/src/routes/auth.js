@@ -1,20 +1,57 @@
 // backend/src/routes/auth.js
 const express = require('express');
-const router = express.Router();
 const bcrypt = require('bcryptjs');
-const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
+const fs = require('fs');
+const path = require('path');
 const db = require('../db');
+const {
+  signSessionToken,
+  signRegistrationToken,
+  verifyRegistrationToken,
+  requireAuth,
+  bindUserScope,
+  publicUser,
+  rateLimit,
+} = require('../middleware/auth');
 const { generateFallbackMeals } = require('../services/mealGenerator');
-const { Resend } = require('resend');
+const { toList } = require('../services/healthFilter');
+const {
+  verifyGoogleToken,
+  verifyAppleIdentityToken,
+  exchangeAppleAuthorizationCode,
+  revokeAppleToken,
+} = require('../services/socialAuth');
+const { effectiveTier, isRevenueCatConfigured } = require('../services/subscription');
+const { handleSync } = require('./subscription');
+const { getActiveDateString } = require('../utils/time');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fitintel_super_secret_jwt_key_2026';
+const router = express.Router();
 
-// Ortak profil oluşturma ve ilk öğün planı kurma yardımcısı
-async function createProfileAndInitialPlan(data, passwordHash) {
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, keyPrefix: 'auth' });
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function isEn(req) {
+  return String(req.body?.language || req.headers['accept-language'] || 'tr').toLowerCase().startsWith('en');
+}
+
+function withTier(user) {
+  if (!user) return user;
+  const tier = effectiveTier(user);
+  return { ...publicUser(user), subscription_tier: tier, is_premium: tier !== 'free', isPro: tier === 'pro' };
+}
+
+function num(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = parseFloat(String(v).replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+// ---------------------------------------------------------------------------
+// Profil + ilk plan oluşturma
+// ---------------------------------------------------------------------------
+async function createProfileAndInitialPlan(data, { passwordHash = null, provider = 'email', googleSub = null, appleSub = null, appleRefreshToken = null, email }) {
   const {
     name,
-    email,
     goal,
     gender,
     birth_date,
@@ -33,6 +70,7 @@ async function createProfileAndInitialPlan(data, passwordHash) {
     occupation,
     work_activity_level,
     health_conditions,
+    allergies,
     disliked_foods,
     budget,
     language = 'tr',
@@ -41,16 +79,18 @@ async function createProfileAndInitialPlan(data, passwordHash) {
   let calculatedAge = providedAge ? parseInt(providedAge, 10) : null;
   if (!calculatedAge && birth_date) {
     const birth = new Date(birth_date);
-    const today = new Date();
-    calculatedAge = today.getFullYear() - birth.getFullYear();
-    const m = today.getMonth() - birth.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) calculatedAge--;
+    if (!Number.isNaN(birth.getTime())) {
+      const today = new Date();
+      calculatedAge = today.getFullYear() - birth.getFullYear();
+      const m = today.getMonth() - birth.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) calculatedAge--;
+    }
   }
-  const finalAge = calculatedAge || 24;
+  const finalAge = calculatedAge && calculatedAge > 0 && calculatedAge < 120 ? calculatedAge : 24;
 
-  const weight = parseFloat(weight_kg);
-  const height = parseFloat(height_cm);
-  const isFemale = (gender || '').toLowerCase() === 'female';
+  const weight = num(weight_kg);
+  const height = num(height_cm);
+  const isFemale = String(gender || '').toLowerCase() === 'female';
 
   let bmr = 10 * weight + 6.25 * height - 5 * finalAge;
   bmr += isFemale ? -161 : 5;
@@ -60,468 +100,489 @@ async function createProfileAndInitialPlan(data, passwordHash) {
   if (days >= 1 && days <= 2) multiplier = 1.375;
   else if (days >= 3 && days <= 4) multiplier = 1.55;
   else if (days >= 5) multiplier = 1.725;
-
   if (work_activity_level === 'heavy') multiplier = Math.max(multiplier, 1.725);
   else if (work_activity_level === 'moderate') multiplier = Math.max(multiplier, 1.55);
   else if (work_activity_level === 'light') multiplier = Math.max(multiplier, 1.375);
 
   const tdee = Math.round(bmr * multiplier);
+  let calories = tdee;
+  if (goal === 'weight_gain' || goal === 'muscle_gain') calories = tdee + 400;
+  else if (goal === 'weight_loss' || goal === 'fat_loss') calories = Math.max(isFemale ? 1200 : 1500, tdee - 450);
 
-  let dynamicCalories = tdee;
-  if (goal === 'weight_gain' || goal === 'muscle_gain') {
-    dynamicCalories = tdee + 400;
-  } else if (goal === 'weight_loss' || goal === 'fat_loss') {
-    dynamicCalories = Math.max(1200, tdee - 450);
-  }
+  const protein = Math.round(weight * 1.8);
+  const fats = Math.round((calories * 0.25) / 9);
+  const carbs = Math.max(0, Math.round((calories - protein * 4 - fats * 9) / 4));
 
-  const dynamicProtein = Math.round(weight * 1.8);
-  const dynamicFats = Math.round((dynamicCalories * 0.25) / 9);
-  const dynamicCarbs = Math.round(
-    (dynamicCalories - dynamicProtein * 4 - dynamicFats * 9) / 4
+  const insert = await db.query(
+    `INSERT INTO users (
+       name, email, password_hash, auth_provider, google_sub, apple_sub, apple_refresh_token,
+       is_premium, subscription_tier, language,
+       goal, gender, birth_date, age, height_cm, weight_kg,
+       waist_cm, starting_waist_cm, arm_cm, shoulder_cm, right_leg_cm, left_leg_cm, chest_cm, hip_cm,
+       workout_days_per_week, workout_hours_per_day, occupation, work_activity_level,
+       health_conditions, allergies, disliked_foods, budget,
+       bmr, tdee, calorie_target, protein_target, carbs_target, fats_target
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6, $7,
+       FALSE, 'free', $8,
+       $9, $10, $11, $12, $13, $14,
+       $15, $15, $16, $17, $18, $19, $20, $21,
+       $22, $23, $24, $25,
+       $26, $27, $28, $29,
+       $30, $31, $32, $33, $34, $35
+     ) RETURNING *`,
+    [
+      String(name).trim().slice(0, 80),
+      email,
+      passwordHash,
+      provider,
+      googleSub,
+      appleSub,
+      appleRefreshToken,
+      String(language).startsWith('en') ? 'en' : 'tr',
+      goal || 'fat_loss',
+      gender || 'male',
+      birth_date || null,
+      finalAge,
+      height,
+      weight,
+      num(waist_cm),
+      num(arm_cm),
+      num(shoulder_cm),
+      num(right_leg_cm),
+      num(left_leg_cm),
+      num(chest_cm),
+      num(hip_cm),
+      days,
+      num(workout_hours_per_day) || 1.0,
+      occupation || null,
+      work_activity_level || 'sedentary',
+      String(health_conditions || '').slice(0, 1000),
+      toList(allergies).slice(0, 30),
+      toList(disliked_foods).slice(0, 50),
+      num(budget),
+      Math.round(bmr),
+      tdee,
+      calories,
+      protein,
+      carbs,
+      fats,
+    ]
   );
-
-  let formattedDislikedFoods = null;
-  if (Array.isArray(disliked_foods)) {
-    formattedDislikedFoods = disliked_foods;
-  } else if (typeof disliked_foods === 'string' && disliked_foods.trim().length > 0) {
-    formattedDislikedFoods = disliked_foods
-      .split(',')
-      .map((i) => i.trim())
-      .filter(Boolean);
-  }
-
-  const insertQuery = `
-    INSERT INTO users (
-      name, email, password_hash, is_premium, trial_ends_at,
-      goal, gender, birth_date, age, height_cm, weight_kg,
-      waist_cm, arm_cm, shoulder_cm, right_leg_cm, left_leg_cm,
-      chest_cm, hip_cm, workout_days_per_week, workout_hours_per_day,
-      occupation, work_activity_level, health_conditions, disliked_foods, budget,
-      calorie_target, protein_target, carbs_target, fats_target,
-      daily_ai_count, last_ai_date
-    ) VALUES (
-      $1, $2, $3, false, NOW() - INTERVAL '1 hour',
-      $4, $5, $6, $7, $8, $9,
-      $10, $11, $12, $13, $14,
-      $15, $16, $17, $18,
-      $19, $20, $21, $22, $23,
-      $24, $25, $26, $27,
-      0, CURRENT_DATE
-    )
-    RETURNING *;
-  `;
-
-  const values = [
-    name.trim(),
-    email.toLowerCase().trim(),
-    passwordHash,
-    goal || 'fat_loss',
-    gender || 'male',
-    birth_date || null,
-    finalAge,
-    height,
-    weight,
-    waist_cm || null,
-    arm_cm || null,
-    shoulder_cm || null,
-    right_leg_cm || null,
-    left_leg_cm || null,
-    chest_cm || null,
-    hip_cm || null,
-    workout_days_per_week || 0,
-    workout_hours_per_day || 1.0,
-    occupation || null,
-    work_activity_level || 'sedentary',
-    health_conditions || '',
-    formattedDislikedFoods,
-    budget ? parseFloat(budget) : null,
-    dynamicCalories,
-    dynamicProtein,
-    dynamicCarbs,
-    dynamicFats,
-  ];
-
-  const result = await db.query(insertQuery, values);
-  const user = result.rows[0];
-  delete user.password_hash;
+  const user = insert.rows[0];
 
   try {
-    const initialMeals = generateFallbackMeals(user, language);
+    const meals = generateFallbackMeals(user, language);
     const bySlot = {};
-    for (const m of initialMeals) {
-      bySlot[m.slot] = {
-        slot: m.slot,
-        category: m.category,
-        name: m.name,
-        description: m.description,
-        calories: m.calories,
-        protein_g: m.protein_g,
-        carbs_g: m.carbs_g,
-        fats_g: m.fats_g,
-        tags: m.tags || [],
-        serving_size_g: m.serving_size_g,
-        prep_time_min: m.prep_time_min,
-        ingredients: m.ingredients,
-        rationale: m.rationale,
-        source: 'initial_smart',
-      };
-    }
-
+    for (const m of meals) bySlot[m.slot] = { ...m, image_url: null, source: 'initial_safe' };
     await db.query(
-      `INSERT INTO meal_plans (
-        user_id, plan_date,
-        breakfast_snapshot, lunch_snapshot, dinner_snapshot, snack_snapshot
-      ) VALUES (
-        $1, CURRENT_DATE,
-        $2, $3, $4, $5
-      ) ON CONFLICT (user_id, plan_date) DO NOTHING;`,
-      [user.id, bySlot.breakfast, bySlot.lunch, bySlot.dinner, bySlot.snack]
+      `INSERT INTO meal_plans (user_id, plan_date, language, breakfast_snapshot, lunch_snapshot, dinner_snapshot, snack_snapshot)
+       VALUES ($1, $2::date, $3, $4, $5, $6, $7)
+       ON CONFLICT (user_id, plan_date) DO NOTHING`,
+      [user.id, getActiveDateString(), String(language).startsWith('en') ? 'en' : 'tr', bySlot.breakfast, bySlot.lunch, bySlot.dinner, bySlot.snack]
     );
   } catch (planErr) {
     console.warn('İlk plan oluşturma uyarısı:', planErr.message);
   }
 
-  const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' });
-  return { token, user };
+  return { token: signSessionToken(user.id), user: withTier(user) };
 }
 
-// POST /api/auth/google (Mevcutsa otomatik giriş, ilk kez geliyorsa onboarding'e yönlendir)
-router.post('/google', async (req, res) => {
-  const { accessToken, idToken, language = 'tr' } = req.body;
-  const isEn = String(language).toLowerCase().startsWith('en');
+function validateProfilePayload(body, en) {
+  if (!body.name || !String(body.name).trim()) return en ? 'Name is required.' : 'Ad Soyad zorunludur.';
+  const h = num(body.height_cm);
+  const w = num(body.weight_kg);
+  if (!h || h < 100 || h > 250) return en ? 'Please enter a valid height (100–250 cm).' : 'Lütfen geçerli bir boy girin (100–250 cm).';
+  if (!w || w < 30 || w > 300) return en ? 'Please enter a valid weight (30–300 kg).' : 'Lütfen geçerli bir kilo girin (30–300 kg).';
+  return null;
+}
 
+async function findUserByEmail(email) {
+  const r = await db.query('SELECT * FROM users WHERE lower(email) = lower($1) ORDER BY id ASC LIMIT 1', [email]);
+  return r.rows[0] || null;
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/auth/google
+// ---------------------------------------------------------------------------
+router.post('/google', authLimiter, async (req, res) => {
+  const en = isEn(req);
+  const { accessToken, idToken } = req.body || {};
   if (!accessToken && !idToken) {
-    return res.status(400).json({
-      error: isEn ? 'Google token is required.' : 'Google doğrulama anahtarı eksik.',
-    });
+    return res.status(400).json({ error: en ? 'Google token is required.' : 'Google doğrulama anahtarı eksik.' });
   }
 
   try {
-    let googleProfile = null;
+    const g = await verifyGoogleToken({ idToken, accessToken });
+    if (!g.emailVerified) {
+      return res.status(401).json({ error: en ? 'Your Google e-mail is not verified.' : 'Google e-posta adresin doğrulanmamış.' });
+    }
 
-    if (accessToken) {
-      const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (userInfoRes.ok) {
-        googleProfile = await userInfoRes.json();
+    let user = (await db.query('SELECT * FROM users WHERE google_sub = $1 LIMIT 1', [g.sub])).rows[0] || null;
+    if (!user) {
+      user = await findUserByEmail(g.email);
+      if (user && !user.google_sub) {
+        await db.query('UPDATE users SET google_sub = $1, updated_at = NOW() WHERE id = $2', [g.sub, user.id]);
       }
     }
 
-    if (!googleProfile && idToken) {
-      const tokenInfoRes = await fetch(
-        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
-      );
-      if (tokenInfoRes.ok) {
-        googleProfile = await tokenInfoRes.json();
-      }
+    if (user) {
+      return res.json({ success: true, isNewUser: false, token: signSessionToken(user.id), user: withTier(user) });
     }
 
-    if (!googleProfile || !googleProfile.email) {
-      return res.status(401).json({
-        error: isEn
-          ? 'Could not verify Google account.'
-          : 'Google hesabı doğrulanamadı.',
-      });
-    }
-
-    const normalizedEmail = googleProfile.email.toLowerCase().trim();
-    const existing = await db.query('SELECT * FROM users WHERE email = $1 LIMIT 1', [
-      normalizedEmail,
-    ]);
-
-    // Kullanıcı daha önce kayıt olduysa anında giriş yap
-    if (existing.rows.length > 0) {
-      const user = existing.rows[0];
-      delete user.password_hash;
-      const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' });
-      return res.json({
-        success: true,
-        isNewUser: false,
-        token,
-        user,
-      });
-    }
-
-    // İlk defa Google ile giriş yapıyorsa profil sihirbazı için bilgilerini dön
     return res.json({
       success: true,
       isNewUser: true,
-      googleUser: {
-        email: normalizedEmail,
-        name: googleProfile.name || normalizedEmail.split('@')[0],
-        googleId: googleProfile.sub || '',
-      },
+      registrationToken: signRegistrationToken({ provider: 'google', sub: g.sub, email: g.email, name: g.name }),
+      googleUser: { email: g.email, name: g.name },
     });
   } catch (err) {
-    console.error('Google Auth Hatası:', err);
-    return res.status(500).json({
-      error: isEn
-        ? 'Google sign-in failed. Please try again.'
-        : 'Google ile giriş sırasında hata oluştu.',
-    });
+    console.error('Google Auth Hatası:', err.message);
+    return res.status(401).json({ error: en ? 'Could not verify Google account.' : 'Google hesabı doğrulanamadı.' });
   }
 });
 
-// POST /api/auth/complete-google-registration (Google ile ilk kez giren kullanıcının profil kaydı)
-router.post('/complete-google-registration', async (req, res) => {
-  const { name, email, height_cm, weight_kg, language = 'tr' } = req.body;
-  const isEn = String(language).toLowerCase().startsWith('en');
-
-  if (!name || !email || !height_cm || !weight_kg) {
-    return res.status(400).json({
-      error: isEn
-        ? 'Please fill in all required physical fields.'
-        : 'Kayıt ve fiziksel ölçü alanları eksiksiz doldurulmalıdır.',
-    });
+// ---------------------------------------------------------------------------
+// POST /api/auth/apple   (Sign in with Apple — App Store 4.8)
+// body: { identityToken, authorizationCode?, fullName?: {givenName, familyName}, email? }
+// ---------------------------------------------------------------------------
+router.post('/apple', authLimiter, async (req, res) => {
+  const en = isEn(req);
+  const { identityToken, authorizationCode, fullName } = req.body || {};
+  if (!identityToken) {
+    return res.status(400).json({ error: en ? 'Apple identity token is required.' : 'Apple kimlik anahtarı eksik.' });
   }
 
   try {
-    const normalizedEmail = email.toLowerCase().trim();
-    const existing = await db.query('SELECT * FROM users WHERE email = $1 LIMIT 1', [
-      normalizedEmail,
-    ]);
+    const a = await verifyAppleIdentityToken(identityToken);
+    const refreshToken = await exchangeAppleAuthorizationCode(authorizationCode).catch(() => null);
 
-    if (existing.rows.length > 0) {
-      const user = existing.rows[0];
-      delete user.password_hash;
-      const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' });
-      return res.json({ success: true, token, user });
+    let user = (await db.query('SELECT * FROM users WHERE apple_sub = $1 LIMIT 1', [a.sub])).rows[0] || null;
+    if (!user && a.email && a.emailVerified) {
+      user = await findUserByEmail(a.email);
+      if (user && !user.apple_sub) {
+        await db.query('UPDATE users SET apple_sub = $1, updated_at = NOW() WHERE id = $2', [a.sub, user.id]);
+      }
     }
 
-    const randomSecret = crypto.randomBytes(24).toString('hex');
-    const salt = await bcrypt.genSalt(10);
-    const hash = await bcrypt.hash(`google_oauth_${randomSecret}`, salt);
-
-    const { token, user } = await createProfileAndInitialPlan(req.body, hash);
-    return res.status(201).json({ success: true, token, user });
-  } catch (err) {
-    console.error('Google Kayıt Tamamlama Hatası:', err);
-    return res.status(500).json({
-      error: (isEn ? 'Registration failed: ' : 'Kayıt tamamlanamadı: ') + err.message,
-    });
-  }
-});
-
-// POST /api/auth/complete-registration
-router.post('/complete-registration', async (req, res) => {
-  const { name, email, password, height_cm, weight_kg } = req.body;
-
-  if (!name || !email || !password || !height_cm || !weight_kg) {
-    return res
-      .status(400)
-      .json({ error: 'Kayıt ve fiziksel ölçü alanları eksiksiz doldurulmalıdır.' });
-  }
-
-  try {
-    const existing = await db.query('SELECT id FROM users WHERE email = $1', [
-      email.toLowerCase().trim(),
-    ]);
-    if (existing.rows.length > 0) {
-      return res.status(400).json({ error: 'Bu e-posta adresi zaten kullanımda.' });
+    if (user) {
+      if (refreshToken) {
+        await db.query('UPDATE users SET apple_refresh_token = $1 WHERE id = $2', [refreshToken, user.id]);
+      }
+      return res.json({ success: true, isNewUser: false, token: signSessionToken(user.id), user: withTier(user) });
     }
 
-    const salt = await bcrypt.genSalt(10);
-    const hash = await bcrypt.hash(password, salt);
+    const name =
+      [fullName?.givenName, fullName?.familyName].filter(Boolean).join(' ').trim() ||
+      (a.email ? a.email.split('@')[0] : en ? 'DietCo User' : 'DietCo Kullanıcısı');
 
-    const { token, user } = await createProfileAndInitialPlan(req.body, hash);
-    return res.status(201).json({ success: true, token, user });
-  } catch (err) {
-    console.error('Kayıt Tamamlama Hatası:', err);
-    return res.status(500).json({ error: 'Kayıt tamamlanamadı: ' + err.message });
-  }
-});
-
-// POST /api/auth/login
-router.post('/login', async (req, res) => {
-  const { email, password } = req.body;
-
-  if (!email || !password) {
-    return res.status(400).json({ error: 'E-posta ve şifre gereklidir.' });
-  }
-
-  try {
-    const result = await db.query('SELECT * FROM users WHERE email = $1', [
-      email.toLowerCase().trim(),
-    ]);
-    if (result.rows.length === 0) {
-      return res.status(400).json({ error: 'E-posta veya şifre hatalı.' });
-    }
-
-    const user = result.rows[0];
-    const isMatch = await bcrypt.compare(password, user.password_hash);
-    if (!isMatch) {
-      return res.status(400).json({ error: 'E-posta veya şifre hatalı.' });
-    }
-
-    const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' });
-    delete user.password_hash;
-    return res.json({ token, user });
-  } catch (err) {
-    console.error('Login Hatası:', err);
-    return res.status(500).json({ error: 'Giriş yapılırken bir hata oluştu: ' + err.message });
-  }
-});
-
-// GET /api/auth/me
-router.get('/me', async (req, res) => {
-  try {
-    const userId = req.query.userId || req.user?.id;
-    if (!userId) return res.status(400).json({ error: 'userId zorunludur' });
-
-    const result = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Kullanıcı bulunamadı.' });
-    }
-
-    const user = result.rows[0];
-    delete user.password_hash;
-    return res.json({ success: true, user });
-  } catch (err) {
-    return res.status(500).json({ error: 'Kullanıcı bilgisi alınamadı: ' + err.message });
-  }
-});
-
-// POST /api/auth/upgrade
-router.post('/upgrade', async (req, res) => {
-  const { userId } = req.body;
-  if (!userId) return res.status(400).json({ error: 'Kullanıcı kimliği eksik.' });
-
-  try {
-    const result = await db.query(
-      'UPDATE users SET is_premium = true WHERE id = $1 RETURNING id, name, email, is_premium',
-      [userId]
-    );
-    return res.json({ success: true, user: result.rows[0] });
-  } catch (err) {
-    return res.status(500).json({ error: 'Üyelik güncellenemedi: ' + err.message });
-  }
-});
-
-// DELETE /api/auth/delete-account
-router.delete('/delete-account', async (req, res) => {
-  const { userId } = req.body;
-  if (!userId) return res.status(400).json({ error: 'Kullanıcı kimliği eksik.' });
-
-  try {
-    await db.query('DELETE FROM food_logs WHERE user_id = $1', [userId]).catch(() => {});
-    await db.query('DELETE FROM daily_logs WHERE user_id = $1', [userId]).catch(() => {});
-    await db.query('DELETE FROM meal_plans WHERE user_id = $1', [userId]).catch(() => {});
-    await db.query('DELETE FROM users WHERE id = $1', [userId]);
-
-    return res.json({ success: true, message: 'Hesap ve tüm veriler başarıyla silindi.' });
-  } catch (err) {
-    return res.status(500).json({ error: 'Hesap silinirken hata oluştu: ' + err.message });
-  }
-});
-
-// PUT /api/auth/measurements
-router.put('/measurements', async (req, res) => {
-  const {
-    userId,
-    waist_cm,
-    arm_cm,
-    shoulder_cm,
-    right_leg_cm,
-    left_leg_cm,
-    workout_days_per_week,
-  } = req.body;
-
-  const targetUserId = userId || 1;
-
-  try {
-    const query = `
-      UPDATE users 
-      SET 
-        waist_cm = $1,
-        arm_cm = $2,
-        shoulder_cm = $3,
-        right_leg_cm = $4,
-        left_leg_cm = $5,
-        workout_days_per_week = $6
-      WHERE id = $7
-      RETURNING *;
-    `;
-
-    const values = [
-      waist_cm ? parseFloat(waist_cm) : null,
-      arm_cm ? parseFloat(arm_cm) : null,
-      shoulder_cm ? parseFloat(shoulder_cm) : null,
-      right_leg_cm ? parseFloat(right_leg_cm) : null,
-      left_leg_cm ? parseFloat(left_leg_cm) : null,
-      workout_days_per_week !== undefined ? parseInt(workout_days_per_week, 10) : 0,
-      targetUserId,
-    ];
-
-    const result = await db.query(query, values);
-    const updatedUser = result.rows[0];
-    delete updatedUser.password_hash;
-
-    return res.status(200).json({
+    return res.json({
       success: true,
-      message: 'Vücut ölçüleri başarıyla güncellendi!',
-      user: updatedUser,
+      isNewUser: true,
+      registrationToken: signRegistrationToken({
+        provider: 'apple',
+        sub: a.sub,
+        email: a.email,
+        name,
+        appleRefreshToken: refreshToken,
+      }),
+      appleUser: { email: a.email, name, isPrivateEmail: a.isPrivateEmail },
     });
   } catch (err) {
-    console.error('[Ölçü Güncelleme Hatası]:', err);
+    console.error('Apple Auth Hatası:', err.message);
+    return res.status(401).json({ error: en ? 'Could not verify Apple ID.' : 'Apple kimliği doğrulanamadı.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/auth/complete-social-registration  (Google & Apple ilk kayıt)
+// POST /api/auth/complete-google-registration  (eski istemci yolu — aynı işlem)
+// Kimlik bilgisi istemci gövdesinden DEĞİL, imzalı registrationToken'dan okunur.
+// ---------------------------------------------------------------------------
+async function completeSocialRegistration(req, res) {
+  const en = isEn(req);
+  let identity;
+  try {
+    identity = verifyRegistrationToken(req.body?.registrationToken);
+  } catch (_) {
+    return res.status(401).json({
+      error: en
+        ? 'Your sign-in session expired. Please sign in with Google/Apple again (update the app if this persists).'
+        : 'Giriş oturumunun süresi doldu. Lütfen Google/Apple ile tekrar giriş yap (devam ederse uygulamayı güncelle).',
+      code: 'REGISTRATION_TOKEN_INVALID',
+    });
+  }
+
+  const validation = validateProfilePayload(req.body, en);
+  if (validation) return res.status(400).json({ error: validation });
+
+  try {
+    const subCol = identity.provider === 'apple' ? 'apple_sub' : 'google_sub';
+    let existing = (await db.query(`SELECT * FROM users WHERE ${subCol} = $1 LIMIT 1`, [identity.sub])).rows[0] || null;
+    if (!existing && identity.email) existing = await findUserByEmail(identity.email);
+    if (existing) {
+      if (!existing[subCol]) await db.query(`UPDATE users SET ${subCol} = $1 WHERE id = $2`, [identity.sub, existing.id]);
+      return res.json({ success: true, token: signSessionToken(existing.id), user: withTier(existing) });
+    }
+
+    const { token, user } = await createProfileAndInitialPlan(req.body, {
+      provider: identity.provider,
+      email: identity.email,
+      googleSub: identity.provider === 'google' ? identity.sub : null,
+      appleSub: identity.provider === 'apple' ? identity.sub : null,
+      appleRefreshToken: identity.appleRefreshToken || null,
+    });
+    return res.status(201).json({ success: true, token, user });
+  } catch (err) {
+    console.error('Sosyal kayıt hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Registration failed. Please try again.' : 'Kayıt tamamlanamadı. Lütfen tekrar dene.' });
+  }
+}
+router.post('/complete-social-registration', authLimiter, completeSocialRegistration);
+router.post('/complete-google-registration', authLimiter, completeSocialRegistration);
+
+// ---------------------------------------------------------------------------
+// POST /api/auth/complete-registration  (e-posta + şifre)
+// ---------------------------------------------------------------------------
+router.post('/complete-registration', authLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = String(req.body?.email || '').toLowerCase().trim();
+  const password = String(req.body?.password || '');
+
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: en ? 'Please enter a valid e-mail.' : 'Lütfen geçerli bir e-posta adresi girin.' });
+  if (password.length < 6) return res.status(400).json({ error: en ? 'Password must be at least 6 characters.' : 'Şifre en az 6 karakter olmalıdır.' });
+  const validation = validateProfilePayload(req.body, en);
+  if (validation) return res.status(400).json({ error: validation });
+
+  try {
+    if (await findUserByEmail(email)) {
+      return res.status(400).json({ error: en ? 'This e-mail is already registered.' : 'Bu e-posta adresi zaten kullanımda.' });
+    }
+    const hash = await bcrypt.hash(password, 10);
+    const { token, user } = await createProfileAndInitialPlan(req.body, { passwordHash: hash, provider: 'email', email });
+    return res.status(201).json({ success: true, token, user });
+  } catch (err) {
+    console.error('Kayıt Tamamlama Hatası:', err.message);
+    if (err.code === '23505') {
+      return res.status(400).json({ error: en ? 'This e-mail is already registered.' : 'Bu e-posta adresi zaten kullanımda.' });
+    }
+    return res.status(500).json({ error: en ? 'Registration failed.' : 'Kayıt tamamlanamadı.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/auth/login
+// ---------------------------------------------------------------------------
+router.post('/login', authLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = String(req.body?.email || '').toLowerCase().trim();
+  const password = String(req.body?.password || '');
+  if (!email || !password) return res.status(400).json({ error: en ? 'E-mail and password are required.' : 'E-posta ve şifre gereklidir.' });
+
+  try {
+    const user = await findUserByEmail(email);
+    const wrong = en ? 'E-mail or password is incorrect.' : 'E-posta veya şifre hatalı.';
+    if (!user) return res.status(400).json({ error: wrong });
+    if (!user.password_hash) {
+      return res.status(400).json({
+        error: en
+          ? 'This account was created with Google/Apple. Please use that sign-in option.'
+          : 'Bu hesap Google/Apple ile oluşturuldu. Lütfen o giriş seçeneğini kullan.',
+      });
+    }
+    const ok = await bcrypt.compare(password, user.password_hash);
+    if (!ok) return res.status(400).json({ error: wrong });
+    return res.json({ token: signSessionToken(user.id), user: withTier(user) });
+  } catch (err) {
+    console.error('Login Hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Sign-in failed.' : 'Giriş yapılırken bir hata oluştu.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Buradan sonrası oturum gerektirir
+// ---------------------------------------------------------------------------
+router.get('/me', requireAuth, bindUserScope, async (req, res) => {
+  try {
+    const r = await db.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!r.rows[0]) return res.status(404).json({ error: 'Kullanıcı bulunamadı.' });
+    return res.json({ success: true, user: withTier(r.rows[0]) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Kullanıcı bilgisi alınamadı.' });
+  }
+});
+
+// Eski istemci yolları: artık İSTEMCİYE GÜVENMEZ, RevenueCat'ten doğrular.
+router.post('/upgrade', requireAuth, bindUserScope, handleSync);
+router.post('/sync-subscription', requireAuth, bindUserScope, handleSync);
+
+// Üçüncü taraf AI (Google Gemini) veri paylaşımı rızası — App Store 5.1.2(i)
+router.post('/ai-consent', requireAuth, bindUserScope, async (req, res) => {
+  const granted = req.body?.granted !== false;
+  try {
+    const r = await db.query(
+      `UPDATE users SET ai_consent_at = ${granted ? 'NOW()' : 'NULL'}, updated_at = NOW() WHERE id = $1 RETURNING *`,
+      [req.user.id]
+    );
+    return res.json({ success: true, granted, user: withTier(r.rows[0]) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Tercih kaydedilemedi.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// DELETE /api/auth/delete-account  — App Store 5.1.1(v): hesabı ve TÜM verileri siler
+// ---------------------------------------------------------------------------
+router.delete('/delete-account', requireAuth, bindUserScope, async (req, res) => {
+  const userId = req.user.id;
+  try {
+    const uRes = await db.query('SELECT id, apple_refresh_token FROM users WHERE id = $1', [userId]);
+    const user = uRes.rows[0];
+    if (!user) return res.json({ success: true, message: 'Hesap zaten silinmiş.' });
+
+    await db.withTransaction(async (client) => {
+      const tables = [
+        'food_logs',
+        'chat_messages',
+        'ai_turns',
+        'ai_usage',
+        'daily_logs',
+        'meal_plans',
+        'progress_photos',
+        'meal_photos',
+        'coupon_usages',
+      ];
+      for (const t of tables) {
+        await client.query('SAVEPOINT sp');
+        try {
+          await client.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
+          await client.query('RELEASE SAVEPOINT sp');
+        } catch (e) {
+          // Tablo eski veritabanında yoksa diğerlerini silmeye devam et
+          await client.query('ROLLBACK TO SAVEPOINT sp');
+        }
+      }
+      await client.query('UPDATE support_messages SET user_id = NULL, email = NULL, name = NULL WHERE user_id = $1', [userId]);
+      await client.query('UPDATE subscription_events SET user_id = NULL WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM users WHERE id = $1', [userId]);
+    });
+
+    // Yüklenen fotoğraf dosyaları
+    try {
+      const dir = path.join(__dirname, '..', '..', 'uploads', 'users', String(userId));
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (_) {}
+
+    // Sign in with Apple token iptali
+    if (user.apple_refresh_token) {
+      revokeAppleToken(user.apple_refresh_token).catch((e) => console.warn('Apple token iptali başarısız:', e.message));
+    }
+
+    // RevenueCat müşteri verisini sil (abonelik faturalaması Apple'da devam eder; kullanıcı App Store'dan iptal etmeli)
+    if (isRevenueCatConfigured()) {
+      fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(String(userId))}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${process.env.REVENUECAT_SECRET_API_KEY}` },
+      }).catch(() => {});
+    }
+
+    return res.json({ success: true, message: 'Hesap ve tüm veriler kalıcı olarak silindi.' });
+  } catch (err) {
+    console.error('Hesap silme hatası:', err.message);
+    return res.status(500).json({ error: 'Hesap silinirken hata oluştu. Lütfen tekrar dene.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PUT /api/auth/measurements  (+ isteğe bağlı sağlık/alerji/sevmediği besin güncellemesi)
+// ---------------------------------------------------------------------------
+router.put('/measurements', requireAuth, bindUserScope, async (req, res) => {
+  const b = req.body || {};
+  try {
+    const sets = [];
+    const values = [];
+    const add = (col, val) => {
+      values.push(val);
+      sets.push(`${col} = $${values.length}`);
+    };
+    for (const col of ['waist_cm', 'arm_cm', 'shoulder_cm', 'right_leg_cm', 'left_leg_cm', 'chest_cm', 'hip_cm', 'weight_kg', 'height_cm']) {
+      if (b[col] !== undefined) add(col, num(b[col]));
+    }
+    if (b.workout_days_per_week !== undefined) add('workout_days_per_week', parseInt(b.workout_days_per_week, 10) || 0);
+    if (b.health_conditions !== undefined) add('health_conditions', String(b.health_conditions || '').slice(0, 1000));
+    if (b.allergies !== undefined) add('allergies', toList(b.allergies).slice(0, 30));
+    if (b.disliked_foods !== undefined) add('disliked_foods', toList(b.disliked_foods).slice(0, 50));
+
+    if (!sets.length) return res.status(400).json({ error: 'Güncellenecek alan yok.' });
+    values.push(req.user.id);
+    const r = await db.query(
+      `UPDATE users SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length} RETURNING *`,
+      values
+    );
+    if (b.weight_kg !== undefined || b.waist_cm !== undefined) {
+      await db.query(
+        `INSERT INTO daily_logs (user_id, log_date, weight_kg, waist_cm)
+         VALUES ($1, $2::date, $3, $4)
+         ON CONFLICT (user_id, log_date) DO UPDATE
+           SET weight_kg = COALESCE(EXCLUDED.weight_kg, daily_logs.weight_kg),
+               waist_cm  = COALESCE(EXCLUDED.waist_cm, daily_logs.waist_cm),
+               updated_at = NOW()`,
+        [req.user.id, getActiveDateString(), num(b.weight_kg), num(b.waist_cm)]
+      );
+    }
+    return res.json({ success: true, message: 'Vücut ölçüleri başarıyla güncellendi!', user: withTier(r.rows[0]) });
+  } catch (err) {
+    console.error('[Ölçü Güncelleme Hatası]:', err.message);
     return res.status(500).json({ error: 'Ölçüler güncellenemedi.' });
   }
 });
 
+// ---------------------------------------------------------------------------
 // POST /api/auth/send-feedback
-router.post('/send-feedback', async (req, res) => {
-  const { userId, name, email, subject, message } = req.body;
+// ---------------------------------------------------------------------------
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
-  if (!subject || !message) {
-    return res.status(400).json({ error: 'Konu ve mesaj alanları zorunludur.' });
-  }
+router.post('/send-feedback', requireAuth, bindUserScope, async (req, res) => {
+  const subject = String(req.body?.subject || '').trim().slice(0, 200);
+  const message = String(req.body?.message || '').trim().slice(0, 5000);
+  if (!subject || !message) return res.status(400).json({ error: 'Konu ve mesaj alanları zorunludur.' });
 
-  const senderName = name || 'Kullanıcı';
-  const senderEmail = email || 'Belirtilmedi';
-  const targetUserId = userId || 1;
+  const senderName = String(req.body?.name || 'Kullanıcı').slice(0, 120);
+  const senderEmail = String(req.body?.email || '').slice(0, 200);
 
   try {
     await db.query(
-      `INSERT INTO chat_messages (user_id, message, sender, created_at)
-       VALUES ($1, $2, 'user', (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul'))`,
-      [
-        targetUserId,
-        `[DESTEK / GERİ BİLDİRİM]\nKonu: ${subject}\nGönderen: ${senderName} (${senderEmail})\nMesaj: ${message}`,
-      ]
+      'INSERT INTO support_messages (user_id, name, email, subject, message) VALUES ($1, $2, $3, $4, $5)',
+      [req.user.id, senderName, senderEmail || null, subject, message]
     );
   } catch (dbErr) {
-    console.warn('DB kayıt uyarısı:', dbErr.message);
+    console.warn('Destek mesajı kayıt uyarısı:', dbErr.message);
   }
 
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    return res.json({
-      success: true,
-      message: 'Geri bildiriminiz veritabanına kaydedildi.',
-    });
-  }
+  if (!apiKey) return res.json({ success: true, message: 'Geri bildiriminiz kaydedildi.' });
 
   try {
+    const { Resend } = require('resend');
     const resend = new Resend(apiKey);
     await resend.emails.send({
-      from: 'DietCo Destek <destek@dietcoapp.com>',
-      to: ['kurumsal@dietcoapp.com'],
-      reply_to: senderEmail !== 'Belirtilmedi' ? senderEmail : undefined,
+      from: process.env.SUPPORT_FROM_EMAIL || 'DietCo Destek <destek@dietcoapp.com>',
+      to: [process.env.SUPPORT_TO_EMAIL || 'kurumsal@dietcoapp.com'],
+      reply_to: EMAIL_RE.test(senderEmail) ? senderEmail : undefined,
       subject: `[DietCo Bildirim] ${subject}`,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #111827;">
           <h2 style="color: #059669;">DietCo Yeni Kullanıcı Bildirimi</h2>
-          <p><strong>Gönderen:</strong> ${senderName}</p>
-          <p><strong>Kayıtlı E-Posta:</strong> ${senderEmail}</p>
-          <p><strong>Kullanıcı ID:</strong> ${targetUserId}</p>
-          <p><strong>Konu:</strong> ${subject}</p>
+          <p><strong>Gönderen:</strong> ${escapeHtml(senderName)}</p>
+          <p><strong>E-Posta:</strong> ${escapeHtml(senderEmail || 'Belirtilmedi')}</p>
+          <p><strong>Kullanıcı ID:</strong> ${req.user.id}</p>
+          <p><strong>Konu:</strong> ${escapeHtml(subject)}</p>
           <hr style="border: 0; border-top: 1px solid #E5E7EB; margin: 16px 0;" />
-          <h3 style="color: #374151;">Mesaj:</h3>
-          <p style="background: #F9FAFB; padding: 14px; border-radius: 8px; border: 1px solid #E5E7EB; white-space: pre-wrap;">${message}</p>
-        </div>
-      `,
+          <p style="background: #F9FAFB; padding: 14px; border-radius: 8px; white-space: pre-wrap;">${escapeHtml(message)}</p>
+        </div>`,
     });
-
     return res.json({ success: true, message: 'Geri bildiriminiz başarıyla iletildi.' });
   } catch (err) {
     console.error('🔥 [RESEND GÖNDERİM HATASI]:', err?.message || err);

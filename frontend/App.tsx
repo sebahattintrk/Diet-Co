@@ -4,7 +4,6 @@ import {
   Text,
   StatusBar,
   StyleSheet,
-  Platform,
   Animated,
   Easing,
   Dimensions,
@@ -12,20 +11,24 @@ import {
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
-import Purchases, { LOG_LEVEL } from 'react-native-purchases';
+import { hydrateAppLanguage } from './src/i18n';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { useUserStore } from './src/store/userStore';
 import DietCoLogo from './src/components/DietCoLogo';
 import { PageTransitionProvider } from './src/context/PageTransitionContext';
 import PageTransitionOverlay from './src/components/PageTransitionOverlay';
+import {
+  addCustomerInfoSyncListener,
+  configurePurchases,
+  identifyPurchasesUser,
+  syncSubscriptionWithBackend,
+} from './src/services/subscription';
 
 const queryClient = new QueryClient();
 const { width: WINDOW_WIDTH, height: WINDOW_HEIGHT } = Dimensions.get('window');
 
-const REVENUECAT_KEYS = {
-  apple: 'appl_arLqcBjRTENWqXqcRVbxTSRAsQb',
-  google: 'goog_xxxxxxxxxxxxxxxxxxxxxxxxx',
-};
+// RevenueCat, React ağacı oluşmadan ÖNCE bir kez yapılandırılır (logIn yarışını önler).
+configurePurchases();
 
 const SPLASH_DURATION_MS = 1200;
 
@@ -138,36 +141,39 @@ export default function App() {
   const user = useUserStore((state) => state.user);
   const [showSplash, setShowSplash] = useState(true);
 
-  useEffect(() => {
-    const initPurchases = async () => {
-      try {
-        if (__DEV__) {
-          Purchases.setLogLevel(LOG_LEVEL.DEBUG);
-        }
-
-        const apiKey = Platform.OS === 'ios' ? REVENUECAT_KEYS.apple : REVENUECAT_KEYS.google;
-        if (apiKey && !apiKey.includes('xxxxxxxx')) {
-          await Purchases.configure({ apiKey });
-        }
-      } catch (err) {
-        console.log('RevenueCat başlatma uyarısı:', err);
-      }
-    };
-
-    initPurchases();
-  }, []);
+  const userId = user?.id;
 
   useEffect(() => {
-    if (user?.id) {
-      try {
-        Purchases.logIn(String(user.id)).catch(() => {});
-      } catch (_) {}
-    }
-  }, [user?.id]);
-
-  useEffect(() => {
+    hydrateAppLanguage();
     hydrate();
   }, [hydrate]);
+
+  // Oturum açıkken: RevenueCat kimliğini bağla ve aboneliği sunucuda doğrulat
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    (async () => {
+      await identifyPurchasesUser(userId);
+      const result = await syncSubscriptionWithBackend();
+      if (!cancelled && result.verified && result.user) {
+        await useUserStore.getState().setUser(result.user);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  // Mağazadan gelen yenileme / iptal / geri yükleme değişiklikleri
+  useEffect(() => {
+    if (!userId) return;
+    return addCustomerInfoSyncListener(async (result) => {
+      if (result.verified && result.user) {
+        await useUserStore.getState().setUser(result.user);
+        queryClient.invalidateQueries();
+      }
+    });
+  }, [userId]);
 
   return (
     <SafeAreaProvider style={styles.container}>

@@ -1,4 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+// frontend/src/components/PaywallModal.tsx
+// DietCo Plus (dietco_plus_monthly · günde 15 sohbet) ve Pro (dietco_pro_monthly · günde 30 sohbet).
+// Satın alma/geri yükleme RevenueCat üzerinden yapılır; Plus/Pro yetkisi istemcide DEĞİL,
+// backend'in RevenueCat doğrulamasıyla (POST /api/subscription/sync) verilir.
+// App Store 3.1.1 gereği uygulamaya özel kupon alanı kaldırıldı; yerine Apple Teklif Kodu ekranı.
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Modal,
   View,
@@ -9,16 +14,23 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
-  TextInput,
   KeyboardAvoidingView,
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import Purchases, { PurchasesPackage, CustomerInfo } from 'react-native-purchases';
+import type { PurchasesPackage } from 'react-native-purchases';
+import { useTranslation } from 'react-i18next';
 
-import { api } from '@/api/client';
 import { useUserStore, SubscriptionTier } from '@/store/userStore';
+import {
+  loadTierPackages,
+  presentOfferCodeSheet,
+  purchaseTier,
+  restorePurchases,
+  syncSubscriptionWithBackend,
+} from '@/services/subscription';
+import { LEGAL_URLS } from '@/constants/legal';
 
 interface PaywallModalProps {
   visible: boolean;
@@ -27,24 +39,102 @@ interface PaywallModalProps {
   initialTier?: 'plus' | 'pro';
 }
 
-const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
-const PRIVACY_URL = 'https://dietcoapp.com/privacy.html';
-const MEDICAL_SOURCES_URL = 'https://fdc.nal.usda.gov/';
+const COPY = {
+  tr: {
+    badge: 'PLUS & PRO KOÇLUK PAKETLERİ',
+    title: 'Sana Uygun Planı Seç!',
+    subtitle: 'Kişisel yapay zekâ beslenme koçunla hedeflerine en uygun planla ilerle.',
+    restore: 'Geri Yükle',
+    perMonth: '/ ay',
+    popular: 'EN POPÜLER',
+    plusHighlight: 'Günde 15 AI Koç sohbeti',
+    proHighlight: 'Günde 30 AI Koç sohbeti',
+    perChat: 'Sohbet başına en fazla 10 mesaj',
+    f1Plus: 'Günde 15 AI Koç sohbeti',
+    f1Pro: 'Günde 30 AI Koç sohbeti',
+    f1Desc: 'Her sohbette 10 mesaja kadar kişisel analiz ve öğün kaydı. Haklar her gün 03:00’te yenilenir.',
+    f2: 'Sınırsız günlük beslenme planı',
+    f2Desc: '14 günlük ücretsiz dönemden sonra da her gün yeni, kişisel öğün planı.',
+    f3: 'Evdeki malzemelerle öğün uyarlama',
+    f3Desc: 'Elindeki malzemeleri yaz; sağlık durumun, alerjilerin ve sevmediğin besinler dikkate alınarak uyarlansın.',
+    buyPlus: (p: string) => `Plus'a Geç (${p})`,
+    buyPro: (p: string) => `Pro'ya Geç (${p})`,
+    offerCode: 'Teklif Kodunu Kullan',
+    autoRenew:
+      'Abonelik, mevcut dönem bitmeden en az 24 saat önce iptal edilmedikçe her ay aynı ücretle otomatik yenilenir. Ödeme, satın alma onayıyla Apple Kimliği hesabından tahsil edilir. Aboneliğini App Store hesap ayarlarından yönetebilir ve iptal edebilirsin.',
+    terms: 'Kullanım Koşulları (EULA)',
+    privacy: 'Gizlilik Politikası',
+    disclaimer:
+      'DietCo kişisel beslenme takibi ve genel bilgilendirme amaçlıdır; tıbbi tanı, tedavi veya diyetisyen danışmanlığı yerine geçmez. Besin değerleri tahminidir; referans:',
+    loadErrorTitle: 'Paket Yüklenemedi',
+    loadErrorDesc: 'Abonelik paketleri şu an alınamıyor. İnternet bağlantını kontrol edip tekrar dene.',
+    pendingTitle: 'Onay Bekleniyor',
+    pendingDesc: 'Ödemen mağaza tarafından onaylandığında üyeliğin otomatik olarak etkinleşecek. Birkaç dakika sonra "Geri Yükle"ye dokunabilirsin.',
+    welcomeTitle: 'Hoş Geldin! 🎉',
+    welcomeDesc: (t: string) => `${t} aboneliğin aktif edildi.`,
+    verifyTitle: 'Doğrulama Sürüyor',
+    verifyDesc: 'Satın alman başarılı. Üyeliğin sunucuda doğrulanıyor; birkaç saniye içinde aktif olacak. Görünmezse "Geri Yükle"ye dokun.',
+    failTitle: 'Satın Alma Başarısız',
+    failDesc: 'Ödeme tamamlanamadı.',
+    restoredTitle: 'Başarılı',
+    restoredDesc: (t: string) => `${t} aboneliğin geri yüklendi.`,
+    notFoundTitle: 'Bulunamadı',
+    notFoundDesc: 'Bu Apple Kimliğine ait aktif bir Plus veya Pro aboneliği bulunamadı.',
+    restoreFailTitle: 'Hata',
+    restoreFailDesc: 'Geri yükleme başarısız: ',
+  },
+  en: {
+    badge: 'PLUS & PRO COACHING PLANS',
+    title: 'Choose Your Plan!',
+    subtitle: 'Reach your goals faster with your personal AI nutrition coach.',
+    restore: 'Restore',
+    perMonth: '/ month',
+    popular: 'MOST POPULAR',
+    plusHighlight: '15 AI Coach chats per day',
+    proHighlight: '30 AI Coach chats per day',
+    perChat: 'Up to 10 messages per chat',
+    f1Plus: '15 AI Coach chats per day',
+    f1Pro: '30 AI Coach chats per day',
+    f1Desc: 'Personal analysis and food logging, up to 10 messages per chat. Resets daily at 03:00 (Istanbul).',
+    f2: 'Unlimited daily meal plans',
+    f2Desc: 'A fresh personal meal plan every day, even after the 14-day free period.',
+    f3: 'Meal customization from your pantry',
+    f3Desc: 'List what you have; meals respect your health conditions, allergies and disliked foods.',
+    buyPlus: (p: string) => `Get Plus (${p})`,
+    buyPro: (p: string) => `Get Pro (${p})`,
+    offerCode: 'Redeem Offer Code',
+    autoRenew:
+      'Subscription renews automatically every month at the same price unless cancelled at least 24 hours before the end of the current period. Payment is charged to your Apple ID at confirmation of purchase. Manage or cancel anytime in your App Store account settings.',
+    terms: 'Terms of Use (EULA)',
+    privacy: 'Privacy Policy',
+    disclaimer:
+      'DietCo is for personal nutrition tracking and general information only; it does not replace medical diagnosis, treatment or a dietitian. Nutrition values are estimates; reference:',
+    loadErrorTitle: 'Plans Unavailable',
+    loadErrorDesc: 'Subscription plans could not be loaded. Check your connection and try again.',
+    pendingTitle: 'Awaiting Approval',
+    pendingDesc: 'Your membership will activate automatically once the store approves the payment. You can tap "Restore" in a few minutes.',
+    welcomeTitle: 'Welcome! 🎉',
+    welcomeDesc: (t: string) => `Your ${t} subscription is active.`,
+    verifyTitle: 'Verifying',
+    verifyDesc: 'Purchase successful. Your membership is being verified and will be active in a few seconds. If not, tap "Restore".',
+    failTitle: 'Purchase Failed',
+    failDesc: 'The payment could not be completed.',
+    restoredTitle: 'Success',
+    restoredDesc: (t: string) => `Your ${t} subscription has been restored.`,
+    notFoundTitle: 'Not Found',
+    notFoundDesc: 'No active Plus or Pro subscription was found for this Apple ID.',
+    restoreFailTitle: 'Error',
+    restoreFailDesc: 'Restore failed: ',
+  },
+};
 
-function resolveEntitledTier(customerInfo: CustomerInfo | null | undefined): SubscriptionTier | null {
-  const active = customerInfo?.entitlements?.active;
-  if (!active) return null;
-  if (active['diet_co_pro'] || active['pro']) return 'pro';
-  if (active['diet_co_plus'] || active['plus']) return 'plus';
-  return null;
-}
+const tierLabel = (t: string) => (t === 'plus' ? 'DietCo Plus' : 'DietCo Pro');
 
-export function PaywallModal({
-  visible,
-  onClose,
-  onSuccess,
-  initialTier = 'pro',
-}: PaywallModalProps) {
+export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' }: PaywallModalProps) {
+  const { i18n } = useTranslation();
+  const lang: 'tr' | 'en' = String(i18n.language || 'tr').startsWith('en') ? 'en' : 'tr';
+  const c = COPY[lang];
+
   const [selectedTier, setSelectedTier] = useState<'plus' | 'pro'>(initialTier);
   const [loading, setLoading] = useState(false);
   const [loadingOfferings, setLoadingOfferings] = useState(false);
@@ -52,43 +142,18 @@ export function PaywallModal({
   const [plusPackage, setPlusPackage] = useState<PurchasesPackage | null>(null);
   const [proPackage, setProPackage] = useState<PurchasesPackage | null>(null);
 
-  // Kupon State'leri
-  const [showCouponInput, setShowCouponInput] = useState(false);
-  const [couponCode, setCouponCode] = useState('');
-  const [redeemingCoupon, setRedeemingCoupon] = useState(false);
-  const [isDiscountApplied, setIsDiscountApplied] = useState(false);
-
-  // Kupon kodunu hafızada garanti tutan ref (state kaybını önler)
-  const activeCouponRef = useRef<string>('');
-
-  const user = useUserStore((s: any) => s.user);
-  const setUser = useUserStore((s: any) => s.setUser);
-  const setSubscriptionTier = useUserStore((s: any) => s.setSubscriptionTier);
+  const setUser = useUserStore((s) => s.setUser);
+  const setSubscriptionTier = useUserStore((s) => s.setSubscriptionTier);
 
   const loadOfferings = useCallback(async () => {
     setLoadingOfferings(true);
     try {
-      const offerings = await Purchases.getOfferings();
-      const allPackages = offerings.current?.availablePackages || [];
-
-      const foundPlus =
-        allPackages.find((p) =>
-          /plus|179/i.test(`${p.identifier} ${p.product.identifier}`)
-        ) || null;
-
-      const foundPro =
-        allPackages.find((p) =>
-          /pro|359/i.test(`${p.identifier} ${p.product.identifier}`)
-        ) ||
-        allPackages.find((p) => p.packageType === 'MONTHLY') ||
-        allPackages[0] ||
-        null;
-
-      setPlusPackage(foundPlus);
-      setProPackage(foundPro);
-      return { plus: foundPlus, pro: foundPro };
+      const pkgs = await loadTierPackages();
+      setPlusPackage(pkgs.plus);
+      setProPackage(pkgs.pro);
+      return pkgs;
     } catch (e) {
-      console.log('Fiyat çekilemedi (Expo Go veya mağaza yapılandırması eksik):', e);
+      console.log('Abonelik paketleri alınamadı:', e);
       setPlusPackage(null);
       setProPackage(null);
       return { plus: null, pro: null };
@@ -97,78 +162,44 @@ export function PaywallModal({
     }
   }, []);
 
-  // Paketleri Yükle
   useEffect(() => {
     if (visible) {
       setSelectedTier(initialTier);
-      setIsDiscountApplied(false);
-      activeCouponRef.current = '';
       loadOfferings();
-    } else {
-      setShowCouponInput(false);
-      setCouponCode('');
     }
   }, [visible, initialTier, loadOfferings]);
 
-  // Satın Alındığında Kupon Kullanımını Backend'e Kaydet
-  const triggerRecordUsage = async () => {
-    const currentCode = activeCouponRef.current;
-    if (!currentCode) return;
+  // Mağaza onayından sonra yetkiyi SUNUCUDA doğrulat ve uygulama durumunu sunucu cevabıyla güncelle
+  const applyVerifiedTier = async (storeTier: 'free' | 'plus' | 'pro', mode: 'purchase' | 'restore') => {
+    const result = await syncSubscriptionWithBackend();
+    if (result.user) await setUser(result.user);
 
-    try {
-      await api.post('/api/coupon/record-usage', {
-        code: currentCode,
-        userId: user?.id,
-      });
-    } catch (err: any) {
-      console.log('Kupon kayıt hatası:', err?.response?.data || err.message);
-    }
-  };
-
-  // Mağaza yetkisi doğrulandıktan sonra uygulama durumunu güncelle
-  const finalizeTierActivation = async (
-    customerInfo: CustomerInfo,
-    tier: 'plus' | 'pro'
-  ) => {
-    if (typeof setSubscriptionTier === 'function') {
-      await setSubscriptionTier(tier);
-    }
-    if (user && typeof setUser === 'function') {
-      await setUser({
-        ...user,
-        subscription_tier: tier,
-        isPro: tier === 'pro',
-        is_premium: true,
-      });
+    const verifiedTier = result.verified ? result.tier : storeTier;
+    if (!result.verified && storeTier !== 'free') {
+      // Sunucu doğrulaması geçici olarak başarısızsa yalnızca görünüm için mağaza sonucunu yansıt;
+      // AI limitleri yine sunucudaki doğrulanmış tier'a göre uygulanır.
+      await setSubscriptionTier(storeTier);
     }
 
-    try {
-      if (user?.id) {
-        await api.post(`/api/premium/upgrade/${user.id}`, { tier });
+    if (verifiedTier === 'plus' || verifiedTier === 'pro') {
+      try {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (_) {}
+      if (mode === 'purchase') {
+        Alert.alert(
+          result.verified ? c.welcomeTitle : c.verifyTitle,
+          result.verified ? c.welcomeDesc(tierLabel(verifiedTier)) : c.verifyDesc
+        );
+      } else {
+        Alert.alert(c.restoredTitle, c.restoredDesc(tierLabel(verifiedTier)));
       }
-      await api.post('/api/auth/sync-subscription', {
-        userId: user?.id,
-        tier,
-        originalAppUserId: customerInfo.originalAppUserId,
-        activeEntitlements: Object.keys(customerInfo.entitlements.active || {}),
-      });
-    } catch (_) {
-      // Backend senkronizasyonu opsiyonel/arka planda yürür; mağaza onayı esas alınır
+      onSuccess?.(verifiedTier);
+      onClose();
+      return true;
     }
-
-    await triggerRecordUsage();
-
-    try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch (_) {}
-
-    const tierLabel = tier === 'plus' ? 'DietCo Plus' : 'DietCo Pro';
-    Alert.alert('Hoş Geldin! 🎉', `${tierLabel} aboneliğin başarıyla aktif edildi.`);
-    if (onSuccess) onSuccess(tier);
-    onClose();
+    return false;
   };
 
-  // Gerçek Mağaza Satın Alma Akışı (RevenueCat)
   const handlePurchase = async () => {
     setLoading(true);
     try {
@@ -176,123 +207,46 @@ export function PaywallModal({
     } catch (_) {}
 
     try {
-      const currentPkgs =
-        plusPackage || proPackage ? { plus: plusPackage, pro: proPackage } : await loadOfferings();
-      const pkgToBuy =
-        selectedTier === 'plus'
-          ? currentPkgs.plus || currentPkgs.pro
-          : currentPkgs.pro || currentPkgs.plus;
-
-      if (!pkgToBuy) {
-        Alert.alert(
-          'Paket Yüklenemedi',
-          'Abonelik paketi şu an alınamıyor. Uygulamayı Expo Go yerine App Store / TestFlight veya geliştirme derlemesi üzerinden açtığından ve mağaza bağlantısının aktif olduğundan emin ol.'
-        );
+      const pkgs = plusPackage && proPackage ? { plus: plusPackage, pro: proPackage } : await loadOfferings();
+      const pkg = selectedTier === 'plus' ? pkgs.plus : pkgs.pro;
+      if (!pkg) {
+        Alert.alert(c.loadErrorTitle, c.loadErrorDesc);
         return;
       }
-
-      const { customerInfo } = await Purchases.purchasePackage(pkgToBuy);
-      const entitledTier = resolveEntitledTier(customerInfo);
-
-      if (!entitledTier) {
-        Alert.alert(
-          'Onay Bekleniyor',
-          'Ödeme işlemi tamamlandı ancak üyelik yetkisi henüz aktif görünmüyor. "Geri Yükle" butonuna dokunarak tekrar kontrol edebilirsin.'
-        );
-        return;
-      }
-
-      const finalTier: 'plus' | 'pro' = entitledTier === 'plus' ? 'plus' : selectedTier;
-      await finalizeTierActivation(customerInfo, finalTier);
+      const { storeTier } = await purchaseTier(selectedTier, pkg);
+      const activated = await applyVerifiedTier(storeTier, 'purchase');
+      if (!activated) Alert.alert(c.pendingTitle, c.pendingDesc);
     } catch (e: any) {
       if (!e?.userCancelled) {
-        Alert.alert('Satın Alma Başarısız', e?.message || 'Ödeme tamamlanamadı.');
+        Alert.alert(c.failTitle, e?.message || c.failDesc);
       }
     } finally {
       setLoading(false);
     }
   };
 
-  // Kupon Uygulama (Sadece indirim paketini/fiyat bilgisini uygular)
-  const handleApplyCoupon = async () => {
-    const codeToApply = couponCode.trim().toUpperCase();
-    if (!codeToApply) {
-      Alert.alert('Uyarı', 'Lütfen geçerli bir kupon kodu giriniz.');
-      return;
-    }
-
-    setRedeemingCoupon(true);
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch (_) {}
-
-    try {
-      const res = await api.post('/api/coupon/apply-discount', {
-        code: codeToApply,
-        userId: user?.id,
-      });
-
-      if (res.data?.success) {
-        activeCouponRef.current = codeToApply;
-        setIsDiscountApplied(true);
-        setShowCouponInput(false);
-
-        try {
-          const offerings = await Purchases.getOfferings();
-          const discOffering = offerings.all['monthly_discount_99'];
-          if (discOffering && discOffering.availablePackages && discOffering.availablePackages.length > 0) {
-            if (selectedTier === 'plus') {
-              setPlusPackage(discOffering.availablePackages[0]);
-            } else {
-              setProPackage(discOffering.availablePackages[0]);
-            }
-          }
-        } catch (rcErr) {
-          console.log('RevenueCat indirimli paket yüklenemedi:', rcErr);
-        }
-
-        try {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch (_) {}
-
-        Alert.alert('Kupon Uygulandı! 🎉', 'Özel indirim kodun kaydedildi. Ödeme adımında geçerli paket fiyatını görebilirsin.');
-      }
-    } catch (err: any) {
-      const msg = err?.response?.data?.error || 'Kupon uygulanamadı.';
-      Alert.alert('Kupon Hatası', msg);
-    } finally {
-      setRedeemingCoupon(false);
-    }
-  };
-
-  // Satın Alımları Geri Yükle
   const handleRestore = async () => {
     setRestoring(true);
     try {
-      const customerInfo = await Purchases.restorePurchases();
-      const restoredTier = resolveEntitledTier(customerInfo);
-      if (restoredTier && restoredTier !== 'free') {
-        if (typeof setSubscriptionTier === 'function') {
-          await setSubscriptionTier(restoredTier);
-        }
-        if (user && typeof setUser === 'function') {
-          await setUser({
-            ...user,
-            subscription_tier: restoredTier,
-            isPro: restoredTier === 'pro',
-            is_premium: true,
-          });
-        }
-        Alert.alert('Başarılı', 'Aboneliğiniz başarıyla geri yüklendi!');
-        if (onSuccess) onSuccess(restoredTier);
-        onClose();
-      } else {
-        Alert.alert('Bulunamadı', 'Bu hesaba ait aktif bir Plus veya Pro aboneliği bulunamadı.');
-      }
+      const { storeTier } = await restorePurchases();
+      const activated = await applyVerifiedTier(storeTier, 'restore');
+      if (!activated) Alert.alert(c.notFoundTitle, c.notFoundDesc);
     } catch (e: any) {
-      Alert.alert('Hata', 'Geri yükleme işlemi başarısız: ' + (e?.message || 'Bilinmeyen hata'));
+      Alert.alert(c.restoreFailTitle, c.restoreFailDesc + (e?.message || ''));
     } finally {
       setRestoring(false);
+    }
+  };
+
+  const handleOfferCode = async () => {
+    const opened = await presentOfferCodeSheet();
+    if (opened) {
+      // Kod kullanımı tamamlandığında RevenueCat müşteri bilgisi güncellenir → App.tsx dinleyicisi senkronize eder
+      setTimeout(() => {
+        syncSubscriptionWithBackend().then((r) => {
+          if (r.user) setUser(r.user);
+        });
+      }, 4000);
     }
   };
 
@@ -302,21 +256,18 @@ export function PaywallModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.overlay}
-      >
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
         <View style={styles.sheet}>
           <View style={styles.topRow}>
             <TouchableOpacity onPress={handleRestore} disabled={restoring || loading}>
               {restoring ? (
                 <ActivityIndicator size="small" color="#059669" />
               ) : (
-                <Text style={styles.restoreText}>Geri Yükle</Text>
+                <Text style={styles.restoreText}>{c.restore}</Text>
               )}
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+            <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="Close">
               <Ionicons name="close" size={22} color="#6B7280" />
             </TouchableOpacity>
           </View>
@@ -324,17 +275,13 @@ export function PaywallModal({
           <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
             <View style={styles.badge}>
               <Ionicons name="sparkles" size={14} color="#059669" />
-              <Text style={styles.badgeText}>PLUS & PRO KOÇLUK PAKETLERİ</Text>
+              <Text style={styles.badgeText}>{c.badge}</Text>
             </View>
 
-            <Text style={styles.title}>Sana Uygun Planı Seç!</Text>
-            <Text style={styles.subtitle}>
-              Kişisel yapay zeka diyetisyeninle hedeflerine en uygun planla ilerle.
-            </Text>
+            <Text style={styles.title}>{c.title}</Text>
+            <Text style={styles.subtitle}>{c.subtitle}</Text>
 
-            {/* Paket Seçim Kartları (Plus & Pro) */}
             <View style={styles.planCardsRow}>
-              {/* PLUS KARTI */}
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => {
@@ -343,35 +290,22 @@ export function PaywallModal({
                   } catch (_) {}
                   setSelectedTier('plus');
                 }}
-                style={[
-                  styles.planCard,
-                  selectedTier === 'plus' && styles.planCardActive,
-                ]}
+                style={[styles.planCard, selectedTier === 'plus' && styles.planCardActive]}
               >
                 <View style={styles.planHeaderRow}>
                   <Text style={styles.planName}>DietCo Plus</Text>
-                  <View
-                    style={[
-                      styles.radioCircle,
-                      selectedTier === 'plus' && styles.radioCircleActive,
-                    ]}
-                  >
+                  <View style={[styles.radioCircle, selectedTier === 'plus' && styles.radioCircleActive]}>
                     {selectedTier === 'plus' && <View style={styles.radioDot} />}
                   </View>
                 </View>
-
                 <View style={styles.planPriceRow}>
-                  <Text style={styles.planPrice}>
-                    {loadingOfferings ? '...' : plusPrice}
-                  </Text>
-                  <Text style={styles.planPeriod}>/ ay</Text>
+                  <Text style={styles.planPrice}>{loadingOfferings ? '...' : plusPrice}</Text>
+                  <Text style={styles.planPeriod}>{c.perMonth}</Text>
                 </View>
-
-                <Text style={styles.planHighlight}>Günde 15 AI Sohbet</Text>
-                <Text style={styles.planSubHighlight}>Sohbet başı maks. 10 konuşma</Text>
+                <Text style={styles.planHighlight}>{c.plusHighlight}</Text>
+                <Text style={styles.planSubHighlight}>{c.perChat}</Text>
               </TouchableOpacity>
 
-              {/* PRO KARTI */}
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => {
@@ -380,81 +314,32 @@ export function PaywallModal({
                   } catch (_) {}
                   setSelectedTier('pro');
                 }}
-                style={[
-                  styles.planCard,
-                  selectedTier === 'pro' && styles.planCardActive,
-                ]}
+                style={[styles.planCard, selectedTier === 'pro' && styles.planCardActive]}
               >
                 <View style={styles.popularBadge}>
-                  <Text style={styles.popularBadgeText}>EN POPÜLER</Text>
+                  <Text style={styles.popularBadgeText}>{c.popular}</Text>
                 </View>
-
                 <View style={styles.planHeaderRow}>
                   <Text style={styles.planName}>DietCo Pro</Text>
-                  <View
-                    style={[
-                      styles.radioCircle,
-                      selectedTier === 'pro' && styles.radioCircleActive,
-                    ]}
-                  >
+                  <View style={[styles.radioCircle, selectedTier === 'pro' && styles.radioCircleActive]}>
                     {selectedTier === 'pro' && <View style={styles.radioDot} />}
                   </View>
                 </View>
-
                 <View style={styles.planPriceRow}>
-                  <Text style={styles.planPrice}>
-                    {loadingOfferings ? '...' : proPrice}
-                  </Text>
-                  <Text style={styles.planPeriod}>/ ay</Text>
+                  <Text style={styles.planPrice}>{loadingOfferings ? '...' : proPrice}</Text>
+                  <Text style={styles.planPeriod}>{c.perMonth}</Text>
                 </View>
-
-                <Text style={styles.planHighlight}>Günde 30 AI Sohbet</Text>
-                <Text style={styles.planSubHighlight}>Sohbet başı maks. 10 konuşma</Text>
+                <Text style={styles.planHighlight}>{c.proHighlight}</Text>
+                <Text style={styles.planSubHighlight}>{c.perChat}</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Seçili Pakete Göre Özellik Listesi */}
             <View style={styles.features}>
-              <FeatureItem
-                title={
-                  selectedTier === 'plus'
-                    ? 'Günlük 15 AI Koç Mesaj Hakkı'
-                    : 'Günlük 30 AI Koç Mesaj Hakkı'
-                }
-                desc="Her sohbet oturumunda 10 konuşmaya kadar kesintisiz analiz!"
-              />
-              <FeatureItem
-                title="Akıllı Öğün Değişimi & Kriz Modu"
-                desc="Dışarıda yemek ve kaçamak anlarında anında kalori dengeleme!"
-              />
-              <FeatureItem
-                title={
-                  selectedTier === 'plus'
-                    ? 'Kişisel Beslenme & Alerji Koruması'
-                    : 'Haftalık AI Raporu & Hedef Simülasyonu'
-                }
-                desc={
-                  selectedTier === 'plus'
-                    ? 'Çölyak, diyabet, laktoz ve bütçe tercihlerine %100 uyum!'
-                    : 'Gelişim hızına göre hedef tarih tahmini ve haftalık detaylı koçluk!'
-                }
-              />
-              <FeatureItem
-                title="Apple Watch Canlı Senkronizasyon"
-                desc="Saatten sesli öğün ve tek dokunuşla su takibi!"
-              />
+              <FeatureItem title={selectedTier === 'plus' ? c.f1Plus : c.f1Pro} desc={c.f1Desc} />
+              <FeatureItem title={c.f2} desc={c.f2Desc} />
+              <FeatureItem title={c.f3} desc={c.f3Desc} />
             </View>
 
-            {isDiscountApplied && (
-              <View style={styles.couponActiveBanner}>
-                <Ionicons name="pricetag" size={14} color="#059669" />
-                <Text style={styles.couponActiveText}>
-                  KUPON AKTİF ({activeCouponRef.current})
-                </Text>
-              </View>
-            )}
-
-            {/* Satın Al Butonu */}
             <TouchableOpacity
               style={[styles.buyBtn, (loading || loadingOfferings) && { opacity: 0.7 }]}
               onPress={handlePurchase}
@@ -465,76 +350,39 @@ export function PaywallModal({
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.buyBtnText}>
-                  {selectedTier === 'plus'
-                    ? `Plus'a Geç (${activeDisplayPrice})`
-                    : `Pro'ya Geç (${activeDisplayPrice})`}
+                  {selectedTier === 'plus' ? c.buyPlus(activeDisplayPrice) : c.buyPro(activeDisplayPrice)}
                 </Text>
               )}
             </TouchableOpacity>
 
-            {/* Kupon / Promosyon Kodu Açılır Bölümü */}
-            <View style={styles.couponSectionWrapper}>
-              {!showCouponInput ? (
-                <TouchableOpacity
-                  onPress={() => setShowCouponInput(true)}
-                  style={styles.openCouponBtn}
-                  activeOpacity={0.7}
-                >
+            {Platform.OS === 'ios' && (
+              <View style={styles.couponSectionWrapper}>
+                <TouchableOpacity onPress={handleOfferCode} style={styles.openCouponBtn} activeOpacity={0.7}>
                   <Ionicons name="gift-outline" size={15} color="#059669" />
-                  <Text style={styles.openCouponText}>
-                    {isDiscountApplied ? 'Başka Bir Kupon Kodu Gir' : 'Promosyon veya Kupon Kodun mu var?'}
-                  </Text>
+                  <Text style={styles.openCouponText}>{c.offerCode}</Text>
                 </TouchableOpacity>
-              ) : (
-                <View style={styles.couponInputContainer}>
-                  <TextInput
-                    placeholder="Kupon Kodunu Girin (örn: DIETCO20)"
-                    placeholderTextColor="#94A3B8"
-                    value={couponCode}
-                    onChangeText={(t) => setCouponCode(t.toUpperCase())}
-                    autoCapitalize="characters"
-                    style={styles.couponInput}
-                    editable={!redeemingCoupon}
-                  />
-                  <TouchableOpacity
-                    style={[styles.applyCouponBtn, redeemingCoupon && { opacity: 0.7 }]}
-                    onPress={handleApplyCoupon}
-                    disabled={redeemingCoupon}
-                  >
-                    {redeemingCoupon ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.applyCouponBtnText}>Uygula</Text>
-                    )}
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
+              </View>
+            )}
 
-            <Text style={styles.guaranteeText}>
-              Abonelik her ay otomatik yenilenir. İstediğin an mağaza ayarlarından iptal edebilirsin.
-            </Text>
+            <Text style={styles.guaranteeText}>{c.autoRenew}</Text>
 
             <View style={styles.legalLinks}>
-              <TouchableOpacity onPress={() => Linking.openURL(TERMS_URL)}>
-                <Text style={styles.legalText}>Kullanım Koşulları (EULA)</Text>
+              <TouchableOpacity onPress={() => Linking.openURL(LEGAL_URLS.terms)}>
+                <Text style={styles.legalText}>{c.terms}</Text>
               </TouchableOpacity>
               <Text style={styles.legalDot}>•</Text>
-              <TouchableOpacity onPress={() => Linking.openURL(PRIVACY_URL)}>
-                <Text style={styles.legalText}>Gizlilik Politikası</Text>
+              <TouchableOpacity onPress={() => Linking.openURL(LEGAL_URLS.privacy)}>
+                <Text style={styles.legalText}>{c.privacy}</Text>
               </TouchableOpacity>
             </View>
 
             <View style={styles.medicalDisclaimerContainer}>
               <Text style={styles.medicalDisclaimerText}>
-                DietCo yalnızca kişisel beslenme takibi amaçlıdır; tıbbi tanı veya tedavi niteliği taşımaz. Besin ve kalori referansları{' '}
-                <Text
-                  style={styles.medicalSourceLink}
-                  onPress={() => Linking.openURL(MEDICAL_SOURCES_URL)}
-                >
+                {c.disclaimer}{' '}
+                <Text style={styles.medicalSourceLink} onPress={() => Linking.openURL(LEGAL_URLS.nutritionSource)}>
                   USDA FoodData Central
                 </Text>
-                {' '}veritabanına dayanmaktadır.
+                .
               </Text>
             </View>
           </ScrollView>
@@ -625,19 +473,6 @@ const styles = StyleSheet.create({
   featureTitle: { fontSize: 12.5, fontWeight: '800', color: '#111827' },
   featureDesc: { fontSize: 11, color: '#6B7280', marginTop: 1 },
 
-  couponActiveBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    paddingVertical: 6,
-    borderRadius: 10,
-    marginBottom: 10,
-  },
-  couponActiveText: { fontSize: 11, fontWeight: '800', color: '#059669' },
 
   buyBtn: { backgroundColor: '#059669', borderRadius: 16, paddingVertical: 14, alignItems: 'center' },
   buyBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
@@ -645,10 +480,6 @@ const styles = StyleSheet.create({
   couponSectionWrapper: { marginTop: 12, alignItems: 'center', width: '100%' },
   openCouponBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   openCouponText: { fontSize: 12.5, color: '#059669', fontWeight: '700', textDecorationLine: 'underline' },
-  couponInputContainer: { flexDirection: 'row', width: '100%', gap: 8, marginTop: 4 },
-  couponInput: { flex: 1, height: 44, borderWidth: 1.5, borderColor: '#E2E8F0', borderRadius: 12, paddingHorizontal: 12, fontSize: 14, fontWeight: '800', letterSpacing: 1.5, color: '#0F172A', backgroundColor: '#F8FAFC', textAlign: 'center' },
-  applyCouponBtn: { backgroundColor: '#059669', paddingHorizontal: 18, height: 44, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
-  applyCouponBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
 
   guaranteeText: { textAlign: 'center', fontSize: 10.5, color: '#9CA3AF', marginTop: 10, lineHeight: 14 },
   legalLinks: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 10 },

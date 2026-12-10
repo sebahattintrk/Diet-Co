@@ -1,84 +1,84 @@
+// backend/src/routes/onboarding.js
+// Eski sürüm var olmayan kolonlara (height, weight, target_weight) yazıyor ve 500 dönüyordu.
 const express = require('express');
-const router = express.Router();
 const db = require('../db');
+const { ACTIVE_DATE_SQL } = require('../utils/time');
+const { publicUser } = require('../middleware/auth');
+
+const router = express.Router();
+
+function num(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = parseFloat(String(v).replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
 
 router.post('/complete', async (req, res) => {
+  const b = req.body || {};
+  const userId = req.user.id;
+  const height = num(b.height_cm ?? b.height);
+  const weight = num(b.weight_kg ?? b.weight);
+  const target = num(b.target_weight_kg ?? b.target_weight);
+
   try {
-    const {
-      userId,
-      gender,
-      height,
-      weight,
-      target_weight,
-      goal,
-      birth_date,
-      // Vücut Ölçüleri
-      waist_cm,
-      arm_cm,
-      shoulder_cm,
-      right_leg_cm,
-      left_leg_cm,
-      chest_cm,
-      hip_cm,
-      // Günlük Aktivite
-      workout_days_per_week,
-      workout_hours_per_day,
-      occupation,
-      work_activity_level
-    } = req.body;
+    const result = await db.query(
+      `UPDATE users SET
+         gender = COALESCE($1, gender),
+         height_cm = COALESCE($2, height_cm),
+         weight_kg = COALESCE($3, weight_kg),
+         target_weight_kg = COALESCE($4, target_weight_kg),
+         goal = COALESCE($5, goal),
+         birth_date = COALESCE($6, birth_date),
+         waist_cm = COALESCE($7, waist_cm),
+         arm_cm = COALESCE($8, arm_cm),
+         shoulder_cm = COALESCE($9, shoulder_cm),
+         right_leg_cm = COALESCE($10, right_leg_cm),
+         left_leg_cm = COALESCE($11, left_leg_cm),
+         chest_cm = COALESCE($12, chest_cm),
+         hip_cm = COALESCE($13, hip_cm),
+         workout_days_per_week = COALESCE($14, workout_days_per_week),
+         workout_hours_per_day = COALESCE($15, workout_hours_per_day),
+         occupation = COALESCE($16, occupation),
+         work_activity_level = COALESCE($17, work_activity_level),
+         is_onboarded = TRUE,
+         updated_at = NOW()
+       WHERE id = $18
+       RETURNING *`,
+      [
+        b.gender || null,
+        height,
+        weight,
+        target,
+        b.goal || null,
+        b.birth_date || null,
+        num(b.waist_cm),
+        num(b.arm_cm),
+        num(b.shoulder_cm),
+        num(b.right_leg_cm),
+        num(b.left_leg_cm),
+        num(b.chest_cm),
+        num(b.hip_cm),
+        b.workout_days_per_week != null ? parseInt(b.workout_days_per_week, 10) : null,
+        num(b.workout_hours_per_day),
+        b.occupation || null,
+        b.work_activity_level || null,
+        userId,
+      ]
+    );
 
-    const query = `
-      UPDATE users
-      SET 
-        gender = COALESCE($1, gender),
-        height = COALESCE($2, height),
-        weight = COALESCE($3, weight),
-        target_weight = COALESCE($4, target_weight),
-        goal = COALESCE($5, goal),
-        birth_date = COALESCE($6, birth_date),
-        waist_cm = $7,
-        arm_cm = $8,
-        shoulder_cm = $9,
-        right_leg_cm = $10,
-        left_leg_cm = $11,
-        chest_cm = $12,
-        hip_cm = $13,
-        workout_days_per_week = $14,
-        workout_hours_per_day = $15,
-        occupation = $16,
-        work_activity_level = $17,
-        is_onboarded = true,
-        updated_at = NOW()
-      WHERE id = $18
-      RETURNING *;
-    `;
-
-    const values = [
-      gender, height, weight, target_weight, goal, birth_date || null,
-      waist_cm || null, arm_cm || null, shoulder_cm || null,
-      right_leg_cm || null, left_leg_cm || null,
-      chest_cm || null, hip_cm || null,
-      workout_days_per_week || null, workout_hours_per_day || null,
-      occupation || null, work_activity_level || null,
-      userId
-    ];
-
-    const result = await db.query(query, values);
-
-    // İlk kilo kaydını daily_logs tablosuna da ekle
     if (weight) {
-      await db.query(`
-        INSERT INTO daily_logs (user_id, log_date, weight)
-        VALUES ($1, CURRENT_DATE, $2)
-        ON CONFLICT (user_id, log_date) 
-        DO UPDATE SET weight = EXCLUDED.weight, updated_at = NOW();
-      `, [userId, weight]);
+      await db.query(
+        `INSERT INTO daily_logs (user_id, log_date, weight_kg)
+         VALUES ($1, ${ACTIVE_DATE_SQL}, $2)
+         ON CONFLICT (user_id, log_date) DO UPDATE SET weight_kg = EXCLUDED.weight_kg, updated_at = NOW()`,
+        [userId, weight]
+      );
     }
 
-    res.json({ success: true, user: result.rows[0] });
+    return res.json({ success: true, user: publicUser(result.rows[0]) });
   } catch (error) {
-    console.error('Onboarding hata:', error);
-    res.status(500).json({ error: error.message });
+    console.error('Onboarding hata:', error.message);
+    return res.status(500).json({ error: 'Profil kaydedilemedi.' });
   }
 });
 

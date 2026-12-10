@@ -3,6 +3,11 @@
 
 const router = require('express').Router();
 const db = require('../db');
+const { effectiveTier, PLAN_LIMITS } = require('../services/subscription');
+const { handleSync } = require('./subscription');
+const { ACTIVE_DATE_SQL } = require('../utils/time');
+const { publicUser } = require('../middleware/auth');
+const { buildSafetyProfile, findMealViolations } = require('../services/healthFilter');
 const { computePlanAdjustment } = require('../services/planAdjustment');
 const { buildWeeklyReport } = require('../services/weeklyReport');
 const { suggestSwap } = require('../services/mealSwap');
@@ -16,48 +21,31 @@ const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const SUBSCRIPTION_PLANS = {
   plus: {
     id: 'plus',
+    productId: 'dietco_plus_monthly',
     name: 'DietCo Plus',
     priceTry: 179.99,
     currency: 'TRY',
     period: 'monthly',
-    dailyChatLimit: 15,
-    maxTurnsPerChat: 10,
+    dailyChatLimit: PLAN_LIMITS.plus.dailyChatLimit,
+    maxTurnsPerChat: PLAN_LIMITS.plus.maxTurnsPerChat,
   },
   pro: {
     id: 'pro',
+    productId: 'dietco_pro_monthly',
     name: 'DietCo Pro',
     priceTry: 359.99,
     currency: 'TRY',
     period: 'monthly',
-    dailyChatLimit: 30,
-    maxTurnsPerChat: 10,
+    dailyChatLimit: PLAN_LIMITS.pro.dailyChatLimit,
+    maxTurnsPerChat: PLAN_LIMITS.pro.maxTurnsPerChat,
   },
 };
 
-let tierColumnReady = false;
-async function ensureTierColumn() {
-  if (tierColumnReady) return;
-  try {
-    await db.query(
-      `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_tier VARCHAR(20) DEFAULT 'free'`
-    );
-    await db.query(
-      `UPDATE users SET subscription_tier = 'pro' WHERE is_premium = TRUE AND (subscription_tier IS NULL OR subscription_tier = 'free')`
-    );
-  } catch (_) {}
-  tierColumnReady = true;
-}
-
 function resolveUserTier(user) {
-  if (!user) return 'free';
-  const raw = String(user.subscription_tier || '').toLowerCase();
-  if (raw === 'pro') return 'pro';
-  if (raw === 'plus') return 'plus';
-  return user.is_premium ? 'pro' : 'free';
+  return effectiveTier(user);
 }
 
 async function loadUser(userId) {
-  await ensureTierColumn();
   const r = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
   return r.rows[0] || null;
 }
@@ -66,7 +54,7 @@ async function loadLast7(userId) {
   const r = await db.query(
     `SELECT log_date, weight_kg, waist_cm, water_ml, calories_eaten, protein_eaten, compliance
        FROM daily_logs
-      WHERE user_id = $1 AND log_date >= CURRENT_DATE - INTERVAL '6 days'
+      WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '6 days'
       ORDER BY log_date ASC`,
     [userId]
   );
@@ -112,44 +100,14 @@ router.get('/plans', (_req, res) => {
   });
 });
 
-// POST /premium/upgrade/:userId — body: { tier: 'plus' | 'pro' }
-router.post('/upgrade/:userId', async (req, res, next) => {
-  try {
-    const userId = Number(req.params.userId);
-    if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
-
-    const requestedTier = String(req.body?.tier || 'pro').toLowerCase();
-    const tier = requestedTier === 'plus' ? 'plus' : 'pro';
-
-    await ensureTierColumn();
-    const r = await db.query(
-      `UPDATE users
-          SET is_premium = TRUE,
-              subscription_tier = $1
-        WHERE id = $2
-        RETURNING *`,
-      [tier, userId]
-    );
-
-    if (r.rows.length === 0) {
-      return res.status(404).json({ error: 'user_not_found' });
-    }
-
-    res.json({
-      ok: true,
-      tier,
-      plan: SUBSCRIPTION_PLANS[tier],
-      user: r.rows[0],
-    });
-  } catch (err) {
-    next(err);
-  }
-});
+// POST /api/premium/upgrade/:userId — eski istemci yolu.
+// Artık gövdedeki "tier" değerine GÜVENMEZ; RevenueCat'ten doğrulayıp yazar.
+router.post('/upgrade/:userId', handleSync);
 
 // GET /premium/plan-adjustment/:userId
 router.get('/plan-adjustment/:userId', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
@@ -162,15 +120,20 @@ router.get('/plan-adjustment/:userId', async (req, res, next) => {
 //   body: { calorie_target, protein_target }  — both required, must match the suggestion
 router.post('/plan-adjustment/:userId/apply', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
 
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
 
-    const { calorie_target, protein_target } = req.body || {};
-    if (!Number.isFinite(Number(calorie_target)) || !Number.isFinite(Number(protein_target))) {
+    const calorie_target = Math.round(Number(req.body?.calorie_target));
+    const protein_target = Math.round(Number(req.body?.protein_target));
+    if (!Number.isFinite(calorie_target) || !Number.isFinite(protein_target)) {
       return res.status(400).json({ error: 'invalid_targets' });
+    }
+    // Güvenlik sınırları: 1200 kcal altı ve aşırı protein hedefleri kabul edilmez
+    if (calorie_target < 1200 || calorie_target > 5000 || protein_target < 30 || protein_target > 350) {
+      return res.status(400).json({ error: 'targets_out_of_safe_range' });
     }
 
     // Recompute carbs target from the calorie + protein + fat split (mirrors the
@@ -187,7 +150,7 @@ router.post('/plan-adjustment/:userId/apply', async (req, res, next) => {
         RETURNING *`,
       [calorie_target, protein_target, carbs, fats, userId]
     );
-    res.json({ ok: true, user: r.rows[0] });
+    res.json({ ok: true, user: publicUser(r.rows[0]) });
   } catch (err) { next(err); }
 });
 
@@ -195,7 +158,7 @@ router.post('/plan-adjustment/:userId/apply', async (req, res, next) => {
 //   body: { reason?: string }  → returns 3 alternative meals (no DB write)
 router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     const slot = String(req.params.slot);
     if (!userId)                return res.status(400).json({ error: 'invalid_user_id' });
     if (!SLOTS.includes(slot))  return res.status(400).json({ error: 'invalid_slot' });
@@ -205,7 +168,7 @@ router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
 
     const planR = await db.query(
       `SELECT ${slot}_snapshot AS snap FROM meal_plans
-        WHERE user_id = $1 AND plan_date = CURRENT_DATE`,
+        WHERE user_id = $1 AND plan_date = ${ACTIVE_DATE_SQL}`,
       [userId]
     );
     const snap = planR.rows[0]?.snap;
@@ -226,6 +189,9 @@ router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
         message: 'AI günlük kullanım limiti doldu. Birkaç saat sonra dene.',
       });
     }
+    // Sağlık / alerji / sevmediği besin güvenlik filtresi
+    const safetyProfile = buildSafetyProfile(user);
+    result.alternatives = (result.alternatives || []).filter((m) => findMealViolations(m, safetyProfile).length === 0);
     if (result.alternatives.length === 0) {
       return res.status(200).json({
         alternatives: [],
@@ -241,7 +207,7 @@ router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
 //   body: { meal: { name, description, calories, protein_g, carbs_g, fats_g, tags? } }
 router.post('/meal-swap/:userId/:slot/apply', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     const slot = String(req.params.slot);
     if (!userId)                return res.status(400).json({ error: 'invalid_user_id' });
     if (!SLOTS.includes(slot))  return res.status(400).json({ error: 'invalid_slot' });
@@ -251,6 +217,10 @@ router.post('/meal-swap/:userId/:slot/apply', async (req, res, next) => {
 
     const meal = req.body?.meal;
     if (!meal || !meal.name) return res.status(400).json({ error: 'meal_required' });
+    const violations = findMealViolations(meal, buildSafetyProfile(user));
+    if (violations.length > 0) {
+      return res.status(422).json({ error: 'unsafe_meal', conflicts: violations.map((v) => v.term) });
+    }
 
     const snapshot = {
       slot,
@@ -281,7 +251,7 @@ router.post('/meal-swap/:userId/:slot/apply', async (req, res, next) => {
           SET ${slot}_snapshot = $1,
               ${slot}_id = NULL,
               ${slot}_done = FALSE
-        WHERE user_id = $2 AND plan_date = CURRENT_DATE
+        WHERE user_id = $2 AND plan_date = ${ACTIVE_DATE_SQL}
         RETURNING *`,
       [snapshot, userId]
     );
@@ -294,7 +264,7 @@ router.post('/meal-swap/:userId/:slot/apply', async (req, res, next) => {
 // POST /premium/eating-out/:userId  body: { venue: 'doner' | 'kebap' | ... }
 router.post('/eating-out/:userId', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
@@ -307,7 +277,7 @@ router.post('/eating-out/:userId', async (req, res, next) => {
       `SELECT
          breakfast_done, lunch_done, dinner_done, snack_done,
          breakfast_snapshot, lunch_snapshot, dinner_snapshot, snack_snapshot
-       FROM meal_plans WHERE user_id = $1 AND plan_date = CURRENT_DATE`,
+       FROM meal_plans WHERE user_id = $1 AND plan_date = ${ACTIVE_DATE_SQL}`,
       [userId]
     );
     const eaten = planR.rows[0] ? sumCompletedFromPlan(planR.rows[0]) : { calories: 0, protein: 0 };
@@ -343,7 +313,7 @@ router.post('/eating-out/:userId', async (req, res, next) => {
 // GET /premium/plan-rationale/:userId  — pure deterministic explanation
 router.get('/plan-rationale/:userId', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
@@ -354,7 +324,7 @@ router.get('/plan-rationale/:userId', async (req, res, next) => {
 // GET /premium/goal-simulation/:userId  — projection at current pace (PRO)
 router.get('/goal-simulation/:userId', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!proOnlyGuard(user, res)) return;
@@ -362,7 +332,7 @@ router.get('/goal-simulation/:userId', async (req, res, next) => {
     const r = await db.query(
       `SELECT log_date, weight_kg FROM daily_logs
         WHERE user_id = $1 AND weight_kg IS NOT NULL
-          AND log_date >= CURRENT_DATE - INTERVAL '14 days'
+          AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '14 days'
         ORDER BY log_date ASC`,
       [userId]
     );
@@ -373,7 +343,7 @@ router.get('/goal-simulation/:userId', async (req, res, next) => {
 // POST /premium/goal-simulation/:userId/target  — set target_weight_kg (PRO)
 router.post('/goal-simulation/:userId/target', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!proOnlyGuard(user, res)) return;
@@ -391,7 +361,7 @@ router.post('/goal-simulation/:userId/target', async (req, res, next) => {
 // POST /premium/crisis/:userId  body: { kind: 'ate_out' | 'cheat_meal' | ... }
 router.post('/crisis/:userId', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
@@ -404,7 +374,7 @@ router.post('/crisis/:userId', async (req, res, next) => {
       `SELECT
          breakfast_done, lunch_done, dinner_done, snack_done,
          breakfast_snapshot, lunch_snapshot, dinner_snapshot, snack_snapshot
-       FROM meal_plans WHERE user_id = $1 AND plan_date = CURRENT_DATE`,
+       FROM meal_plans WHERE user_id = $1 AND plan_date = ${ACTIVE_DATE_SQL}`,
       [userId]
     );
     const eaten = planR.rows[0] ? sumCompletedFromPlan(planR.rows[0]) : { calories: 0, protein: 0 };
@@ -435,7 +405,7 @@ function sumCompletedFromPlan(plan) {
 // GET /premium/weekly-report/:userId (PRO)
 router.get('/weekly-report/:userId', async (req, res, next) => {
   try {
-    const userId = Number(req.params.userId);
+    const userId = req.user.id;
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!proOnlyGuard(user, res)) return;

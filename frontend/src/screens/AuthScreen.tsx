@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/api/client';
@@ -44,6 +45,11 @@ const AUTH_TR = {
       'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID veya WEB_CLIENT_ID tanımlı değil.',
     googleErrorTitle: 'Google Giriş Hatası',
     googleErrorDesc: 'Google hesabı doğrulanamadı. Lütfen tekrar deneyin.',
+    appleErrorTitle: 'Apple ile Giriş Hatası',
+    appleErrorDesc: 'Apple kimliği doğrulanamadı. Lütfen tekrar deneyin.',
+    allergiesLabel: 'GIDA ALERJİLERİN (ÖNEMLİ)',
+    allergiesPlaceholder: 'Örn: yer fıstığı, yumurta, susam, karides',
+    allergiesHint: 'Yazdığın alerjenler AI Koç, öğün planı ve öğün uyarlamada kesinlikle kullanılmaz.',
     fullNameLabel: 'AD SOYAD',
     fullNamePlaceholder: 'Adınız Soyadınız',
     emailLabel: 'E-POSTA',
@@ -192,6 +198,11 @@ const AUTH_EN = {
       'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID or WEB_CLIENT_ID is not configured.',
     googleErrorTitle: 'Google Sign-In Error',
     googleErrorDesc: 'Could not verify your Google account. Please try again.',
+    appleErrorTitle: 'Sign in with Apple Error',
+    appleErrorDesc: 'Could not verify your Apple ID. Please try again.',
+    allergiesLabel: 'FOOD ALLERGIES (IMPORTANT)',
+    allergiesPlaceholder: 'e.g. peanut, egg, sesame, shrimp',
+    allergiesHint: 'Listed allergens are strictly excluded from the AI Coach, meal plans and meal customization.',
     fullNameLabel: 'FULL NAME',
     fullNamePlaceholder: 'Your Full Name',
     emailLabel: 'EMAIL',
@@ -380,7 +391,12 @@ const redirectUri = AuthSession.makeRedirectUri({
   const [isLogin, setIsLogin] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  // Google veya Apple ile ilk kayıt (şifresiz, sunucu imzalı registrationToken ile)
   const [isGoogleRegistration, setIsGoogleRegistration] = useState(false);
+  const [registrationToken, setRegistrationToken] = useState('');
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [appleLoading, setAppleLoading] = useState(false);
+  const [allergies, setAllergies] = useState('');
 
   const [legalModal, setLegalModal] = useState<LegalModalType>(null);
 
@@ -457,6 +473,7 @@ const redirectUri = AuthSession.makeRedirectUri({
       if (res.data?.isNewUser && res.data?.googleUser) {
         // İlk defa Google ile giriyor: bilgileri otomatik doldur ve doğrudan Adım 1'e geçir
         setIsGoogleRegistration(true);
+        setRegistrationToken(res.data.registrationToken || '');
         setName(res.data.googleUser.name || '');
         setEmail(res.data.googleUser.email || '');
         setAgreedTerms(true);
@@ -493,6 +510,63 @@ const redirectUri = AuthSession.makeRedirectUri({
     } catch (_) {}
     setGoogleLoading(true);
     await promptAsync();
+  };
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    AppleAuthentication.isAvailableAsync()
+      .then(setAppleAvailable)
+      .catch(() => setAppleAvailable(false));
+  }, []);
+
+  // Sign in with Apple (App Store 4.8: Google girişi sunan uygulamalarda zorunlu)
+  const handleApplePress = async () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (_) {}
+    setAppleLoading(true);
+    try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!credential.identityToken) throw new Error('missing_identity_token');
+
+      const res = await api.post('/api/auth/apple', {
+        identityToken: credential.identityToken,
+        authorizationCode: credential.authorizationCode,
+        fullName: {
+          givenName: credential.fullName?.givenName || null,
+          familyName: credential.fullName?.familyName || null,
+        },
+        email: credential.email || null,
+        language: currentLang,
+      });
+
+      if (res.data?.isNewUser) {
+        setIsGoogleRegistration(true);
+        setRegistrationToken(res.data.registrationToken || '');
+        setName(res.data.appleUser?.name || '');
+        setEmail(res.data.appleUser?.email || '');
+        setAgreedTerms(true);
+        try {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch (_) {}
+        setStep('goal');
+      } else if (res.data?.token && res.data?.user) {
+        try {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch (_) {}
+        await setAuth(res.data.token, res.data.user);
+      }
+    } catch (err: any) {
+      if (err?.code === 'ERR_REQUEST_CANCELED' || err?.code === 'ERR_CANCELED') return;
+      Alert.alert(t('auth.appleErrorTitle'), err?.response?.data?.error || t('auth.appleErrorDesc'));
+    } finally {
+      setAppleLoading(false);
+    }
   };
 
   const handleSwitchLanguage = async (lang: AppLanguage) => {
@@ -676,16 +750,20 @@ const redirectUri = AuthSession.makeRedirectUri({
         occupation: occupation || null,
         work_activity_level: workActivityLevel,
         health_conditions: combinedHealthConditions,
+        allergies: allergies,
         disliked_foods: dislikedFoods,
         budget: budget ? parseFloat(budget) : null,
         language: currentLang,
       };
 
       const endpoint = isGoogleRegistration
-        ? '/api/auth/complete-google-registration'
+        ? '/api/auth/complete-social-registration'
         : '/api/auth/complete-registration';
 
-      const res = await api.post(endpoint, payload);
+      const res = await api.post(
+        endpoint,
+        isGoogleRegistration ? { ...payload, registrationToken } : payload
+      );
       setFinalToken(res.data.token);
       setFinalUser(res.data.user);
       setStep('processing');
@@ -780,6 +858,23 @@ const redirectUri = AuthSession.makeRedirectUri({
                   {isLogin ? t('auth.brandSubLogin') : t('auth.brandSubSignup')}
                 </Text>
               </View>
+
+              {/* Sign in with Apple (iOS) — App Store 4.8 */}
+              {Platform.OS === 'ios' && appleAvailable && (
+                <View style={{ marginBottom: 10, opacity: appleLoading ? 0.6 : 1 }} pointerEvents={appleLoading ? 'none' : 'auto'}>
+                  <AppleAuthentication.AppleAuthenticationButton
+                    buttonType={
+                      isLogin
+                        ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
+                        : AppleAuthentication.AppleAuthenticationButtonType.CONTINUE
+                    }
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                    cornerRadius={14}
+                    style={styles.appleBtn}
+                    onPress={handleApplePress}
+                  />
+                </View>
+              )}
 
               {/* Google ile Hızlı Giriş / Kayıt Butonu */}
               <TouchableOpacity
@@ -974,6 +1069,7 @@ const redirectUri = AuthSession.makeRedirectUri({
                   style={styles.backBtn}
                   onPress={() => {
                     setIsGoogleRegistration(false);
+                    setRegistrationToken('');
                     setStep('auth');
                   }}
                 >
@@ -1509,6 +1605,19 @@ const redirectUri = AuthSession.makeRedirectUri({
                 </View>
 
                 <View style={[styles.inputGroup, { marginTop: 16 }]}>
+                  <Text style={styles.inputLabel}>{t('auth.allergiesLabel')}</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder={t('auth.allergiesPlaceholder')}
+                    placeholderTextColor="#9CA3AF"
+                    value={allergies}
+                    onChangeText={setAllergies}
+                    autoCapitalize="none"
+                  />
+                  <Text style={styles.allergyHint}>{t('auth.allergiesHint')}</Text>
+                </View>
+
+                <View style={[styles.inputGroup, { marginTop: 16 }]}>
                   <Text style={styles.inputLabel}>{t('auth.customConditionLabel')}</Text>
                   <TextInput
                     style={[styles.input, { height: 75, textAlignVertical: 'top' }]}
@@ -1542,6 +1651,7 @@ const redirectUri = AuthSession.makeRedirectUri({
                   Haptics.selectionAsync();
                   setSelectedConditions([]);
                   setCustomCondition('');
+                  setAllergies('');
                   setStep('lifestyle');
                 }}
               >
@@ -1711,6 +1821,16 @@ const styles = StyleSheet.create({
   brandTitle: { fontSize: 28, fontWeight: '900', color: '#111827' },
   brandSubtitle: { fontSize: 13, color: '#6B7280', textAlign: 'center', marginTop: 6, lineHeight: 18, paddingHorizontal: 16 },
 
+  appleBtn: {
+    width: '100%',
+    height: 50,
+  },
+  allergyHint: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 6,
+    lineHeight: 16,
+  },
   googleBtn: {
     flexDirection: 'row',
     alignItems: 'center',

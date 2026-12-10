@@ -13,6 +13,7 @@ import {
   Pressable,
   Platform,
   KeyboardAvoidingView,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,9 +21,18 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 
-import { useUserStore } from '../store/userStore';
+import { useUserStore, resolveSubscriptionTier } from '../store/userStore';
 import { api } from '../api/client';
 import i18n, { AppLanguage, changeAppLanguage } from '../i18n';
+import { PaywallModal } from '../components/PaywallModal';
+import { AiConsentModal } from '../components/AiConsentModal';
+import { HEALTH_DISCLAIMER, LEGAL_URLS } from '../constants/legal';
+import {
+  openManageSubscriptions,
+  presentOfferCodeSheet,
+  restorePurchases,
+  syncSubscriptionWithBackend,
+} from '../services/subscription';
 
 const PROFILE_TR = {
   profile: {
@@ -54,8 +64,29 @@ const PROFILE_TR = {
     leftLegLabel: 'Sol Bacak',
     weeklyWorkoutLabel: 'Haftalık Spor',
     daysUnit: '{{count}} gün',
-    couponTitle: 'Promosyon / Kupon Kodu',
-    couponSub: 'Kupon kodunu girerek PRO üyeliği anında aktif et',
+    plusMember: 'PLUS ÜYE',
+    subscriptionSection: 'ABONELİK',
+    upgradeTitle: 'Plus veya Pro’ya Geç',
+    upgradeSub: 'Günde 15 veya 30 AI Koç sohbeti',
+    manageSubTitle: 'Aboneliği Yönet',
+    manageSubSub: 'App Store üzerinden değiştir veya iptal et',
+    restoreTitle: 'Satın Alımları Geri Yükle',
+    restoreSub: 'Aynı Apple Kimliğiyle alınan aboneliği etkinleştir',
+    restoredTitle: 'Geri Yüklendi',
+    restoredDesc: 'Aboneliğin doğrulandı: {{tier}}',
+    restoreNone: 'Bu Apple Kimliğine ait aktif abonelik bulunamadı.',
+    couponTitle: 'Teklif Kodunu Kullan',
+    couponSub: 'App Store kampanya kodunu Apple ekranında gir',
+    privacySection: 'GİZLİLİK VE YASAL',
+    aiConsentTitle: 'Yapay Zekâ Veri Paylaşımı',
+    aiConsentOn: 'Açık · Verilerin Google Gemini ile işlenir',
+    aiConsentOff: 'Kapalı · AI Koç ve AI planlar devre dışı',
+    aiWithdrawTitle: 'İzni Geri Çek',
+    aiWithdrawDesc: 'AI Koç, AI öğün planı ve raporlar kapanacak. Emin misin?',
+    aiWithdrawBtn: 'Geri Çek',
+    privacyTitle: 'Gizlilik Politikası',
+    termsTitle: 'Kullanım Koşulları (EULA)',
+    disclaimerTitle: 'Sağlık Uyarısı',
     feedbackTitle: 'Geri Bildirim & Destek',
     feedbackSub: 'Aklınıza takılan soruları bize doğrudan iletin',
     adminPanelTag: 'YÖNETİCİ PANELİ',
@@ -102,7 +133,7 @@ const PROFILE_TR = {
     logoutDesc: 'Hesabınızdan çıkış yapmak istediğinize emin misiniz?',
     cancelBtn: 'Vazgeç',
     deleteTitle: 'Hesabını ve Verilerini Sil',
-    deleteDesc: 'Tüm kayıtların kalıcı olarak silinecektir.',
+    deleteDesc: 'Hesabın, öğün kayıtların, sohbetlerin ve tüm kişisel verilerin kalıcı olarak silinecek. Bu işlem geri alınamaz.\n\nAktif bir Plus/Pro aboneliğin varsa ücretlendirme Apple tarafından devam eder; iptal için "Aboneliği Yönet" bölümünü kullan.',
     confirmDeleteBtn: 'Kalıcı Olarak Sil',
     deletedTitle: 'Hesap Silindi',
     deletedDesc: 'Hesabınız başarıyla silindi.',
@@ -124,7 +155,28 @@ const PROFILE_EN = {
     eyebrow: 'PERSONAL PROFILE',
     screenTitle: 'Account & Status',
     proMember: 'PRO MEMBER',
+    plusMember: 'PLUS MEMBER',
     activeAccount: 'ACTIVE ACCOUNT',
+    subscriptionSection: 'SUBSCRIPTION',
+    upgradeTitle: 'Upgrade to Plus or Pro',
+    upgradeSub: '15 or 30 AI Coach chats per day',
+    manageSubTitle: 'Manage Subscription',
+    manageSubSub: 'Change or cancel in the App Store',
+    restoreTitle: 'Restore Purchases',
+    restoreSub: 'Activate a subscription bought with this Apple ID',
+    restoredTitle: 'Restored',
+    restoredDesc: 'Subscription verified: {{tier}}',
+    restoreNone: 'No active subscription was found for this Apple ID.',
+    privacySection: 'PRIVACY & LEGAL',
+    aiConsentTitle: 'AI Data Sharing',
+    aiConsentOn: 'On · Your data is processed by Google Gemini',
+    aiConsentOff: 'Off · AI Coach and AI plans are disabled',
+    aiWithdrawTitle: 'Withdraw Permission',
+    aiWithdrawDesc: 'AI Coach, AI meal plans and reports will be turned off. Are you sure?',
+    aiWithdrawBtn: 'Withdraw',
+    privacyTitle: 'Privacy Policy',
+    termsTitle: 'Terms of Use (EULA)',
+    disclaimerTitle: 'Health Disclaimer',
     defaultName: 'User',
     goalLabel: 'Goal',
     adminTag: 'ADMIN',
@@ -149,8 +201,8 @@ const PROFILE_EN = {
     leftLegLabel: 'Left Thigh',
     weeklyWorkoutLabel: 'Weekly Workouts',
     daysUnit: '{{count}} days',
-    couponTitle: 'Promo / Coupon Code',
-    couponSub: 'Enter a promo code to unlock PRO membership instantly',
+    couponTitle: 'Redeem Offer Code',
+    couponSub: 'Enter an App Store promo code on Apple’s screen',
     feedbackTitle: 'Feedback & Support',
     feedbackSub: 'Send your questions or suggestions directly to our team',
     adminPanelTag: 'ADMIN PANEL',
@@ -197,7 +249,7 @@ const PROFILE_EN = {
     logoutDesc: 'Are you sure you want to log out of your account?',
     cancelBtn: 'Cancel',
     deleteTitle: 'Delete Account & Data',
-    deleteDesc: 'All your records will be permanently deleted.',
+    deleteDesc: 'Your account, food logs, chats and all personal data will be permanently deleted. This cannot be undone.\n\nIf you have an active Plus/Pro subscription, Apple will keep billing until you cancel it under "Manage Subscription".',
     confirmDeleteBtn: 'Delete Permanently',
     deletedTitle: 'Account Deleted',
     deletedDesc: 'Your account has been permanently deleted.',
@@ -240,7 +292,6 @@ export const ProfileScreen = () => {
 
   const user = useUserStore((state: any) => state.user);
   const setUser = useUserStore((state: any) => state.setUser);
-  const setPremium = useUserStore((state: any) => state.setPremium);
   const clearUser = useUserStore((state: any) => state.clearUser);
   const deleteAccount = useUserStore((state: any) => state.deleteAccount);
 
@@ -248,9 +299,9 @@ export const ProfileScreen = () => {
 
   const [dbUser, setDbUser] = useState<any>(user || null);
 
-  const [couponModalVisible, setCouponModalVisible] = useState(false);
-  const [couponInput, setCouponInput] = useState('');
-  const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [paywallVisible, setPaywallVisible] = useState(false);
+  const [consentVisible, setConsentVisible] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const [adminCoupons, setAdminCoupons] = useState<any[]>([]);
   const [loadingAdminStats, setLoadingAdminStats] = useState(false);
@@ -397,50 +448,63 @@ export const ProfileScreen = () => {
     }
   };
 
-  const handleRedeemCoupon = async () => {
-    if (!couponInput.trim()) {
-      Alert.alert(t('profile.warnTitle'), t('profile.couponEmptyWarn'));
+  const userTier = resolveSubscriptionTier(activeUser);
+
+  const handleRestore = async () => {
+    setRestoring(true);
+    try {
+      await restorePurchases();
+      const result = await syncSubscriptionWithBackend();
+      if (result.user) {
+        setDbUser((prev: any) => ({ ...(prev || {}), ...result.user }));
+        if (typeof setUser === 'function') await setUser(result.user);
+      }
+      if (result.tier === 'plus' || result.tier === 'pro') {
+        Alert.alert(t('profile.restoredTitle'), t('profile.restoredDesc', { tier: result.tier === 'plus' ? 'DietCo Plus' : 'DietCo Pro' }));
+      } else {
+        Alert.alert(t('profile.restoreTitle'), t('profile.restoreNone'));
+      }
+    } catch (e: any) {
+      Alert.alert(t('profile.errorTitle'), e?.message || t('profile.genericErrorDesc'));
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleOfferCode = async () => {
+    const opened = await presentOfferCodeSheet();
+    if (opened) {
+      setTimeout(async () => {
+        const result = await syncSubscriptionWithBackend();
+        if (result.user && typeof setUser === 'function') await setUser(result.user);
+        fetchLiveProfile();
+      }, 4000);
+    }
+  };
+
+  const handleAiConsentPress = () => {
+    if (!activeUser?.ai_consent_at) {
+      setConsentVisible(true);
       return;
     }
-
-    setApplyingCoupon(true);
-    try {
-      const res = await api.post('/api/coupon/redeem', {
-        code: couponInput.trim(),
-        userId: activeUser?.id || currentUserId,
-        language: currentLang,
-      });
-
-      if (res.data?.success) {
-        if (res.data.user) {
-          setDbUser(res.data.user);
-          if (typeof setUser === 'function') setUser(res.data.user);
-        }
-        if (typeof setPremium === 'function') {
-          await setPremium();
-        }
-        useUserStore.setState((prev: any) => ({
-          user: { ...(res.data.user || prev.user), is_premium: true },
-        }));
-
-        setCouponModalVisible(false);
-        setCouponInput('');
-        Alert.alert(
-          t('profile.congratsTitle'),
-          res.data.message || t('profile.couponSuccessDefault')
-        );
-        if (isActualAdmin) {
-          fetchAdminStats();
-        }
-      }
-    } catch (err: any) {
-      Alert.alert(
-        t('profile.invalidCouponTitle'),
-        err?.response?.data?.error || t('profile.invalidCouponDesc')
-      );
-    } finally {
-      setApplyingCoupon(false);
-    }
+    Alert.alert(t('profile.aiWithdrawTitle'), t('profile.aiWithdrawDesc'), [
+      { text: t('profile.cancelBtn'), style: 'cancel' },
+      {
+        text: t('profile.aiWithdrawBtn'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const res = await api.post('/api/auth/ai-consent', { granted: false });
+            if (res.data?.user) {
+              setDbUser((prev: any) => ({ ...(prev || {}), ...res.data.user }));
+              if (typeof setUser === 'function') await setUser(res.data.user);
+            }
+          } catch (e: any) {
+            Alert.alert(t('profile.errorTitle'), e?.message || t('profile.genericErrorDesc'));
+          }
+        },
+      },
+    ]);
   };
 
   const handleSendFeedback = async () => {
@@ -536,7 +600,7 @@ export const ProfileScreen = () => {
             <View style={styles.memberBadge}>
               <Ionicons name="shield-checkmark" size={14} color="#059669" />
               <Text style={styles.memberBadgeText}>
-                {activeUser?.is_premium ? t('profile.proMember') : t('profile.activeAccount')}
+                {userTier === 'pro' ? t('profile.proMember') : userTier === 'plus' ? t('profile.plusMember') : t('profile.activeAccount')}
               </Text>
             </View>
           </View>
@@ -680,18 +744,97 @@ export const ProfileScreen = () => {
           </View>
         </View>
 
-        {/* 🎁 PROMOSYON / KUPON KODU BUTONU */}
+        {/* 💳 ABONELİK (App Store 3.1.1 / 3.1.2) */}
+        <Text style={styles.sectionLabel}>{t('profile.subscriptionSection')}</Text>
+        {userTier !== 'pro' && (
+          <TouchableOpacity style={styles.couponButton} onPress={() => setPaywallVisible(true)} activeOpacity={0.85}>
+            <View style={styles.couponIconCircle}>
+              <Ionicons name="sparkles-outline" size={18} color="#059669" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.couponButtonTitle}>{t('profile.upgradeTitle')}</Text>
+              <Text style={styles.couponButtonSub}>{t('profile.upgradeSub')}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity style={styles.couponButton} onPress={handleRestore} disabled={restoring} activeOpacity={0.85}>
+          <View style={styles.couponIconCircle}>
+            {restoring ? <ActivityIndicator size="small" color="#059669" /> : <Ionicons name="refresh-outline" size={18} color="#059669" />}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.couponButtonTitle}>{t('profile.restoreTitle')}</Text>
+            <Text style={styles.couponButtonSub}>{t('profile.restoreSub')}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+        </TouchableOpacity>
+        {userTier !== 'free' && (
+          <TouchableOpacity style={styles.couponButton} onPress={() => openManageSubscriptions()} activeOpacity={0.85}>
+            <View style={styles.couponIconCircle}>
+              <Ionicons name="card-outline" size={18} color="#059669" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.couponButtonTitle}>{t('profile.manageSubTitle')}</Text>
+              <Text style={styles.couponButtonSub}>{t('profile.manageSubSub')}</Text>
+            </View>
+            <Ionicons name="open-outline" size={16} color="#94A3B8" />
+          </TouchableOpacity>
+        )}
+        {Platform.OS === 'ios' && (
+          <TouchableOpacity style={styles.couponButton} onPress={handleOfferCode} activeOpacity={0.85}>
+            <View style={styles.couponIconCircle}>
+              <Ionicons name="gift-outline" size={18} color="#059669" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.couponButtonTitle}>{t('profile.couponTitle')}</Text>
+              <Text style={styles.couponButtonSub}>{t('profile.couponSub')}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+          </TouchableOpacity>
+        )}
+
+        {/* 🔒 GİZLİLİK VE YASAL (App Store 5.1.1 / 5.1.2 / 1.4.1) */}
+        <Text style={styles.sectionLabel}>{t('profile.privacySection')}</Text>
+        <TouchableOpacity style={styles.couponButton} onPress={handleAiConsentPress} activeOpacity={0.85}>
+          <View style={styles.couponIconCircle}>
+            <Ionicons name={activeUser?.ai_consent_at ? 'shield-checkmark-outline' : 'shield-outline'} size={18} color="#059669" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.couponButtonTitle}>{t('profile.aiConsentTitle')}</Text>
+            <Text style={styles.couponButtonSub}>
+              {activeUser?.ai_consent_at ? t('profile.aiConsentOn') : t('profile.aiConsentOff')}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.couponButton} onPress={() => Linking.openURL(LEGAL_URLS.privacy)} activeOpacity={0.85}>
+          <View style={styles.couponIconCircle}>
+            <Ionicons name="lock-closed-outline" size={18} color="#059669" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.couponButtonTitle}>{t('profile.privacyTitle')}</Text>
+          </View>
+          <Ionicons name="open-outline" size={16} color="#94A3B8" />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.couponButton} onPress={() => Linking.openURL(LEGAL_URLS.terms)} activeOpacity={0.85}>
+          <View style={styles.couponIconCircle}>
+            <Ionicons name="document-text-outline" size={18} color="#059669" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.couponButtonTitle}>{t('profile.termsTitle')}</Text>
+          </View>
+          <Ionicons name="open-outline" size={16} color="#94A3B8" />
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.couponButton}
-          onPress={() => setCouponModalVisible(true)}
+          onPress={() => Alert.alert(t('profile.disclaimerTitle'), HEALTH_DISCLAIMER[currentLang])}
           activeOpacity={0.85}
         >
           <View style={styles.couponIconCircle}>
-            <Ionicons name="gift-outline" size={18} color="#059669" />
+            <Ionicons name="medkit-outline" size={18} color="#059669" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>{t('profile.couponTitle')}</Text>
-            <Text style={styles.couponButtonSub}>{t('profile.couponSub')}</Text>
+            <Text style={styles.couponButtonTitle}>{t('profile.disclaimerTitle')}</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
         </TouchableOpacity>
@@ -852,54 +995,23 @@ export const ProfileScreen = () => {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Kupon Modalı */}
-      <Modal
-        visible={couponModalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setCouponModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>{t('profile.couponModalTitle')}</Text>
-                <Text style={styles.feedbackModalSub}>{t('profile.couponModalSub')}</Text>
-              </View>
-              <Pressable onPress={() => setCouponModalVisible(false)} hitSlop={10}>
-                <Ionicons name="close" size={22} color="#64748B" />
-              </Pressable>
-            </View>
+      <PaywallModal
+        visible={paywallVisible}
+        onClose={() => setPaywallVisible(false)}
+        onSuccess={() => {
+          setPaywallVisible(false);
+          fetchLiveProfile();
+        }}
+        initialTier={userTier === 'plus' ? 'pro' : 'plus'}
+      />
 
-            <View style={{ marginTop: 14 }}>
-              <TextInput
-                style={[styles.modalInput, styles.couponTextInput]}
-                placeholder={t('profile.couponPlaceholder')}
-                placeholderTextColor="#94A3B8"
-                autoCapitalize="characters"
-                value={couponInput}
-                onChangeText={(txt) => setCouponInput(txt.toUpperCase())}
-                editable={!applyingCoupon}
-              />
-            </View>
-
-            <TouchableOpacity
-              onPress={handleRedeemCoupon}
-              disabled={applyingCoupon}
-              style={[styles.saveBtn, { marginTop: 16 }]}
-            >
-              {applyingCoupon ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.saveBtnText}>{t('profile.applyCouponBtn')}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <AiConsentModal
+        visible={consentVisible}
+        onDone={() => {
+          setConsentVisible(false);
+          fetchLiveProfile();
+        }}
+      />
 
       {/* Geri Bildirim Modalı */}
       <Modal
@@ -1023,6 +1135,7 @@ const styles = StyleSheet.create({
   couponButtonTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
   couponButtonSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
 
+  sectionLabel: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 1, marginTop: 6, marginBottom: 8, marginLeft: 4 },
   feedbackButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#E6EFE9', marginBottom: 14, gap: 12 },
   feedbackIconCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
   feedbackButtonTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
