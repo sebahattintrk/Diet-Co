@@ -20,7 +20,12 @@ const pool = new Pool({
   ssl: isProduction && !isLocalDb ? { rejectUnauthorized: false } : false,
   max: Number(process.env.DB_POOL_MAX) || 10,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  // Neon boşta kalan veritabanını uyutur; uyanma birkaç saniye sürebilir. 12 sn + 1 yeniden deneme
+  // = en fazla ~24 sn (uygulamanın 30 sn istek zaman aşımının altında).
+  connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS) || 12000,
+  // Boştaki bağlantıların ağ/ara katman tarafından sessizce düşürülmesini önler
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
   statement_timeout: 15000,
 });
 
@@ -58,29 +63,42 @@ function describeDbError(err) {
   return parts.join(' | ');
 }
 
-async function query(text, params) {
+// Bağlantı alma (connect) aşamasındaki hata HER sorgu için güvenle yeniden denenebilir:
+// sorgu sunucuya hiç gönderilmemiştir. Sorgu sırasında kopan bağlantıda ise yalnızca SELECT
+// yeniden denenir (yazma işleminin uygulanıp uygulanmadığı bilinemez).
+async function acquire(attempt = 1) {
   try {
-    return await pool.query(text, params);
+    return await pool.connect();
   } catch (err) {
-    if (!isTransientDbError(err) || !/^\s*SELECT\b/i.test(String(text))) throw err;
-    console.warn('↻ Geçici veritabanı bağlantı hatası, sorgu yeniden deneniyor:', describeDbError(err));
-    return pool.query(text, params);
+    if (attempt === 1 && isTransientDbError(err)) {
+      console.warn('↻ Veritabanına bağlanılamadı, yeniden deneniyor:', describeDbError(err));
+      return acquire(2);
+    }
+    throw err;
+  }
+}
+
+async function query(text, params, attempt = 1) {
+  const client = await acquire();
+  try {
+    const result = await client.query(text, params);
+    client.release();
+    return result;
+  } catch (err) {
+    const transient = isTransientDbError(err);
+    client.release(transient ? err : undefined);
+    if (attempt === 1 && transient && /^\s*SELECT\b/i.test(String(text))) {
+      console.warn('↻ Geçici veritabanı bağlantı hatası, sorgu yeniden deneniyor:', describeDbError(err));
+      return query(text, params, 2);
+    }
+    throw err;
   }
 }
 
 // Tek bağlantı üzerinde transaction çalıştırır. fn(client) hata atarsa ROLLBACK yapılır.
 // fn yalnızca client üzerinden veritabanı işi yapmalıdır (yeniden denenebilir olmalı).
 async function withTransaction(fn, attempt = 1) {
-  let client;
-  try {
-    client = await pool.connect();
-  } catch (err) {
-    if (attempt === 1 && isTransientDbError(err)) {
-      console.warn('↻ Veritabanına bağlanılamadı, yeniden deneniyor:', describeDbError(err));
-      return withTransaction(fn, 2);
-    }
-    throw err;
-  }
+  const client = await acquire();
 
   let commitSent = false;
   let released = false;
