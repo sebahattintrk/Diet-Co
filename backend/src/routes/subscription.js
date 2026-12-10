@@ -15,7 +15,7 @@ const {
   effectiveTier,
   limitsForTier,
 } = require('../services/subscription');
-const { getActiveDateString, getNextResetIso } = require('../utils/time');
+const { getAiQuotaStatus } = require('../middleware/checkLimit');
 
 const router = express.Router();
 
@@ -61,22 +61,19 @@ router.get('/status', requireAuth, async (req, res) => {
     const user = uRes.rows[0];
     if (!user) return res.status(404).json({ error: 'Kullanıcı bulunamadı.' });
     const tier = effectiveTier(user);
-    const usageDate = getActiveDateString();
-    const usageRes = await db.query(
-      'SELECT chats_started, messages_sent FROM ai_usage WHERE user_id = $1 AND usage_date = $2::date',
-      [req.user.id, usageDate]
-    );
-    const usage = usageRes.rows[0] || { chats_started: 0, messages_sent: 0 };
     const limits = limitsForTier(tier);
+    const quota = await getAiQuotaStatus(user.id, tier);
     return res.json({
       tier,
       limits,
+      quota,
       usage: {
-        date: usageDate,
-        chatsStarted: usage.chats_started,
-        messagesSent: usage.messages_sent,
-        remainingChats: Math.max(0, limits.dailyChatLimit - usage.chats_started),
-        resetsAt: getNextResetIso(),
+        date: quota.date,
+        messagesSent: quota.usedToday,
+        remainingMessages: quota.remaining,
+        // eski istemciler: "kalan hak" artık mesaj cinsinden
+        remainingChats: quota.remaining,
+        resetsAt: quota.resetsAt,
       },
       expiresAt: user.subscription_expires_at,
     });

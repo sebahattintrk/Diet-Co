@@ -1,14 +1,14 @@
 // backend/src/middleware/checkLimit.js
-// AI Koç kota kontrolü — tek ve atomik kaynak: ai_usage (günlük) + ai_turns (sohbet başı tur).
+// AI Koç kota kontrolü — tek ve atomik kaynak: ai_usage (günlük mesaj sayacı) + ai_turns (sohbet başı tur).
 //
 // Kurallar (PLAN_LIMITS, services/subscription.js):
-//   Free: günde 3 sohbet · Plus: günde 15 sohbet · Pro: günde 30 sohbet
+//   Free: günde 3 mesaj · Plus: günde 15 mesaj · Pro: günde 30 mesaj
 //   Her sohbette en fazla 10 kullanıcı mesajı (tur).
-// Gün, Europe/Istanbul 03:00'te sıfırlanır.
 //
-// AI_DAILY_LIMIT_MODE:
-//   'chat'    (varsayılan) → günlük limit yeni başlatılan SOHBET sayısını sayar.
-//   'message'              → günlük limit gönderilen her MESAJI sayar.
+// Günlük kota, o gün TÜM sohbetlerde gönderilen toplam kullanıcı mesajıdır (sohbet sayısı değil).
+// Sayaç ai_usage.messages_sent'tir: sohbet geçmişi silinse de azalmaz (sohbetler cihazda tutulur,
+// bu tabloya yalnızca hesap silinince dokunulur). Satır anahtarı Istanbul takvim günüdür →
+// sayaç her gün 00:00'da (Europe/Istanbul) kendiliğinden sıfırlanır.
 //
 // Rezervasyon atomiktir (kullanıcı başına pg_advisory_xact_lock). AI yanıtı başarısız olursa
 // chat route'u refundAiReservation() ile hakkı iade eder.
@@ -16,10 +16,10 @@
 const crypto = require('crypto');
 const db = require('../db');
 const { effectiveTierWithLazyResync, limitsForTier } = require('../services/subscription');
-const { getActiveDateString, getNextResetIso } = require('../utils/time');
+const { APP_TIME_ZONE, getAiQuotaDateString, getNextAiQuotaResetIso } = require('../utils/time');
 
-const MODE = String(process.env.AI_DAILY_LIMIT_MODE || 'chat').toLowerCase() === 'message' ? 'message' : 'chat';
 const ADVISORY_NAMESPACE = 734512; // ai kota kilitleri için sabit ad alanı
+const UPGRADE_TARGET = { free: 'plus', plus: 'pro', pro: null };
 
 function sanitizeSessionId(raw) {
   const s = String(raw || '').trim();
@@ -27,35 +27,39 @@ function sanitizeSessionId(raw) {
   return null;
 }
 
-function limitPayload(tier, dailyLimit, lang) {
+function dailyLimitMessage(tier, dailyLimit, lang) {
   const en = lang === 'en';
   if (tier === 'free') {
-    return {
-      error: en
-        ? `You've used today's ${dailyLimit} free AI Coach chats. Upgrade to Plus (15/day) or Pro (30/day). Resets at 03:00 (Istanbul).`
-        : `Bugünkü ${dailyLimit} ücretsiz AI Koç sohbet hakkını doldurdun. Günde 15 sohbet için Plus, 30 sohbet için Pro'ya geçebilirsin. Hakların gece 03:00'te yenilenir.`,
-      code: 'DAILY_LIMIT_REACHED',
-      isPro: false,
-      isPaid: false,
-    };
+    return en
+      ? `You've used all ${dailyLimit} free AI Coach messages for today. Upgrade to Plus (15/day) or Pro (30/day). Your messages renew at midnight (Istanbul time).`
+      : `Bugünkü ${dailyLimit} ücretsiz AI Koç mesaj hakkını kullandın. Günde 15 mesaj için Plus, 30 mesaj için Pro'ya geçebilirsin. Hakların gece 00:00'da yenilenir.`;
   }
   if (tier === 'plus') {
-    return {
-      error: en
-        ? `You've used today's ${dailyLimit} DietCo Plus chats. Pro gives you 30 chats per day. Resets at 03:00 (Istanbul).`
-        : `Bugünkü ${dailyLimit} DietCo Plus sohbet hakkını doldurdun. Günde 30 sohbet için Pro'ya geçebilirsin. Hakların gece 03:00'te yenilenir.`,
-      code: 'PLUS_LIMIT_REACHED',
-      isPro: false,
-      isPaid: true,
-    };
+    return en
+      ? `You've used all ${dailyLimit} DietCo Plus messages for today. Pro gives you 30 messages per day. Your messages renew at midnight (Istanbul time).`
+      : `Bugünkü ${dailyLimit} DietCo Plus mesaj hakkını kullandın. Günde 30 mesaj için Pro'ya geçebilirsin. Hakların gece 00:00'da yenilenir.`;
   }
+  return en
+    ? `You've used all ${dailyLimit} DietCo Pro messages for today. Your messages renew at midnight (Istanbul time).`
+    : `Bugünkü ${dailyLimit} DietCo Pro mesaj hakkını kullandın. Hakların gece 00:00'da yenilenir.`;
+}
+
+// Eski uygulama sürümleri için katmana özel kod (yeni istemciler `code` alanını kullanır)
+const LEGACY_LIMIT_CODE = { free: 'DAILY_LIMIT_REACHED', plus: 'PLUS_LIMIT_REACHED', pro: 'PRO_LIMIT_REACHED' };
+
+function quotaSnapshot({ tier, dailyLimit, maxTurnsPerChat, usedToday, usageDate }) {
+  const used = Math.max(0, Number(usedToday) || 0);
+  const remaining = Math.max(0, dailyLimit - used);
   return {
-    error: en
-      ? `You've used today's ${dailyLimit} DietCo Pro chats. Your quota resets at 03:00 (Istanbul).`
-      : `Bugünkü ${dailyLimit} DietCo Pro sohbet hakkını doldurdun. Hakların gece 03:00'te yenilenir.`,
-    code: 'PRO_LIMIT_REACHED',
-    isPro: true,
-    isPaid: true,
+    tier,
+    dailyLimit,
+    maxTurnsPerChat,
+    usedToday: Math.min(used, dailyLimit),
+    remaining,
+    date: usageDate,
+    resetsAt: getNextAiQuotaResetIso(),
+    timeZone: APP_TIME_ZONE,
+    upgradeTier: UPGRADE_TARGET[tier] || null,
   };
 }
 
@@ -65,35 +69,32 @@ function resolveLang(req) {
 }
 
 async function reserve({ userId, sessionId, dailyLimit, maxTurns }) {
-  const usageDate = getActiveDateString();
+  const usageDate = getAiQuotaDateString();
   return db.withTransaction(async (client) => {
     await client.query('SELECT pg_advisory_xact_lock($1, $2)', [ADVISORY_NAMESPACE, userId]);
 
+    // 1) Günlük toplam mesaj kotası (tüm sohbetler)
+    const usageRes = await client.query(
+      'SELECT messages_sent FROM ai_usage WHERE user_id = $1 AND usage_date = $2::date',
+      [userId, usageDate]
+    );
+    const usedToday = Number(usageRes.rows[0]?.messages_sent || 0);
+    if (usedToday >= dailyLimit) {
+      return { blocked: 'daily', usedToday, usageDate };
+    }
+
+    // 2) Sohbet başına tur sınırı
     const turnRes = await client.query(
-      `SELECT id, turn_count, (last_charged_date IS NOT DISTINCT FROM $3::date) AS charged_today
-         FROM ai_turns WHERE user_id = $1 AND session_id = $2`,
-      [userId, sessionId, usageDate]
+      'SELECT id, turn_count FROM ai_turns WHERE user_id = $1 AND session_id = $2',
+      [userId, sessionId]
     );
     const existing = turnRes.rows[0] || null;
     const currentTurns = existing ? Number(existing.turn_count) : 0;
-
     if (currentTurns >= maxTurns) {
-      return { blocked: 'turns', turnCount: currentTurns };
+      return { blocked: 'turns', turnCount: currentTurns, usedToday, usageDate };
     }
 
-    const chargeDaily = MODE === 'message' || !existing || !existing.charged_today;
-
-    const usageRes = await client.query(
-      'SELECT chats_started, messages_sent FROM ai_usage WHERE user_id = $1 AND usage_date = $2::date',
-      [userId, usageDate]
-    );
-    const usage = usageRes.rows[0] || { chats_started: 0, messages_sent: 0 };
-    const usedToday = MODE === 'message' ? Number(usage.messages_sent) : Number(usage.chats_started);
-
-    if (chargeDaily && usedToday >= dailyLimit) {
-      return { blocked: 'daily', usedToday };
-    }
-
+    // 3) Rezervasyon: her kullanıcı mesajı günlük kotadan 1 düşer
     await client.query(
       `INSERT INTO ai_usage (user_id, usage_date, chats_started, messages_sent, updated_at)
        VALUES ($1, $2::date, $3, 1, NOW())
@@ -101,17 +102,17 @@ async function reserve({ userId, sessionId, dailyLimit, maxTurns }) {
          SET chats_started = ai_usage.chats_started + EXCLUDED.chats_started,
              messages_sent = ai_usage.messages_sent + 1,
              updated_at    = NOW()`,
-      [userId, usageDate, MODE === 'chat' && chargeDaily ? 1 : 0]
+      [userId, usageDate, existing ? 0 : 1]
     );
 
     if (existing) {
       await client.query(
         `UPDATE ai_turns
             SET turn_count = turn_count + 1,
-                last_charged_date = CASE WHEN $2 THEN $3::date ELSE last_charged_date END,
+                last_charged_date = $2::date,
                 updated_at = NOW()
           WHERE id = $1`,
-        [existing.id, chargeDaily, usageDate]
+        [existing.id, usageDate]
       );
     } else {
       await client.query(
@@ -124,10 +125,10 @@ async function reserve({ userId, sessionId, dailyLimit, maxTurns }) {
     return {
       blocked: null,
       usageDate,
-      chargedDaily: chargeDaily,
+      chargedDaily: true,
       isNewSession: !existing,
       turnCount: currentTurns + 1,
-      usedTodayAfter: chargeDaily ? usedToday + 1 : usedToday,
+      usedTodayAfter: usedToday + 1,
     };
   });
 }
@@ -136,7 +137,7 @@ async function reserve({ userId, sessionId, dailyLimit, maxTurns }) {
 async function refundAiReservation(reservation) {
   if (!reservation || reservation.refunded) return;
   reservation.refunded = true;
-  const { userId, sessionId, usageDate, chargedDaily, isNewSession } = reservation;
+  const { userId, sessionId, usageDate, isNewSession } = reservation;
   try {
     await db.withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock($1, $2)', [ADVISORY_NAMESPACE, userId]);
@@ -146,7 +147,7 @@ async function refundAiReservation(reservation) {
                 messages_sent = GREATEST(0, messages_sent - 1),
                 updated_at = NOW()
           WHERE user_id = $1 AND usage_date = $2::date`,
-        [userId, usageDate, MODE === 'chat' && chargedDaily ? 1 : 0]
+        [userId, usageDate, isNewSession ? 1 : 0]
       );
       if (isNewSession) {
         await client.query(
@@ -157,15 +158,31 @@ async function refundAiReservation(reservation) {
       await client.query(
         `UPDATE ai_turns
             SET turn_count = GREATEST(0, turn_count - 1),
-                last_charged_date = CASE WHEN $3 THEN NULL ELSE last_charged_date END,
                 updated_at = NOW()
           WHERE user_id = $1 AND session_id = $2`,
-        [userId, sessionId, Boolean(chargedDaily && !isNewSession)]
+        [userId, sessionId]
       );
     });
   } catch (err) {
     console.error('AI hak iadesi başarısız:', err.message);
   }
+}
+
+// Kota durumu (sayaç değiştirmeden) — /api/chat/quota ve /api/subscription/status için
+async function getAiQuotaStatus(userId, tier) {
+  const { dailyChatLimit, maxTurnsPerChat } = limitsForTier(tier);
+  const usageDate = getAiQuotaDateString();
+  const r = await db.query('SELECT messages_sent FROM ai_usage WHERE user_id = $1 AND usage_date = $2::date', [
+    userId,
+    usageDate,
+  ]);
+  return quotaSnapshot({
+    tier,
+    dailyLimit: dailyChatLimit,
+    maxTurnsPerChat,
+    usedToday: r.rows[0]?.messages_sent || 0,
+    usageDate,
+  });
 }
 
 module.exports = async function checkLimit(req, res, next) {
@@ -188,26 +205,50 @@ module.exports = async function checkLimit(req, res, next) {
 
     const r = await reserve({ userId, sessionId, dailyLimit: dailyChatLimit, maxTurns: maxTurnsPerChat });
 
+    if (r.blocked === 'daily') {
+      const quota = quotaSnapshot({
+        tier,
+        dailyLimit: dailyChatLimit,
+        maxTurnsPerChat,
+        usedToday: r.usedToday,
+        usageDate: r.usageDate,
+      });
+      return res.status(429).json({
+        error: dailyLimitMessage(tier, dailyChatLimit, lang),
+        code: 'DAILY_LIMIT_REACHED',
+        limitCode: LEGACY_LIMIT_CODE[tier] || 'DAILY_LIMIT_REACHED',
+        isPro: tier === 'pro',
+        isPaid: tier === 'plus' || tier === 'pro',
+        quota,
+        // Düz alanlar (eski istemciler için)
+        tier,
+        dailyLimit: dailyChatLimit,
+        usedToday: quota.usedToday,
+        remaining: 0,
+        remainingQuestions: 0,
+        remainingChats: 0,
+        resetsAt: quota.resetsAt,
+        upgradeTier: quota.upgradeTier,
+      });
+    }
+
     if (r.blocked === 'turns') {
       return res.status(429).json({
         error:
           lang === 'en'
             ? `This chat reached its ${maxTurnsPerChat}-message limit. Start a new chat to continue.`
-            : `Bu sohbet ${maxTurnsPerChat} konuşma sınırına ulaştı. Devam etmek için yeni bir sohbet başlat.`,
+            : `Bu sohbet ${maxTurnsPerChat} mesaj sınırına ulaştı. Devam etmek için yeni bir sohbet başlat.`,
         code: 'CHAT_TURN_LIMIT_REACHED',
         tier,
         maxTurnsPerChat,
         turnCount: r.turnCount,
-      });
-    }
-    if (r.blocked === 'daily') {
-      return res.status(429).json({
-        ...limitPayload(tier, dailyChatLimit, lang),
-        tier,
-        dailyLimit: dailyChatLimit,
-        remainingQuestions: 0,
-        remainingChats: 0,
-        resetsAt: getNextResetIso(),
+        quota: quotaSnapshot({
+          tier,
+          dailyLimit: dailyChatLimit,
+          maxTurnsPerChat,
+          usedToday: r.usedToday,
+          usageDate: r.usageDate,
+        }),
       });
     }
 
@@ -217,8 +258,16 @@ module.exports = async function checkLimit(req, res, next) {
     req.userIsPro = tier === 'pro';
     req.dailyLimit = dailyChatLimit;
     req.maxTurnsPerChat = maxTurnsPerChat;
-    req.aiReservation = { ...r, userId, sessionId, mode: MODE };
+    req.aiReservation = { ...r, userId, sessionId };
+    req.usedToday = r.usedTodayAfter;
     req.remainingQuestions = Math.max(0, dailyChatLimit - r.usedTodayAfter);
+    req.aiQuota = quotaSnapshot({
+      tier,
+      dailyLimit: dailyChatLimit,
+      maxTurnsPerChat,
+      usedToday: r.usedTodayAfter,
+      usageDate: r.usageDate,
+    });
     return next();
   } catch (error) {
     // Kota sistemi çalışmıyorsa ücretsiz kullanım açılmaz (fail-closed)
@@ -235,4 +284,5 @@ module.exports = async function checkLimit(req, res, next) {
 
 module.exports.refundAiReservation = refundAiReservation;
 module.exports.sanitizeSessionId = sanitizeSessionId;
-module.exports.AI_LIMIT_MODE = MODE;
+module.exports.getAiQuotaStatus = getAiQuotaStatus;
+module.exports.quotaSnapshot = quotaSnapshot;
