@@ -1400,7 +1400,7 @@ export function PlanScreen() {
       await q.refetch();
     } catch (err: any) {
       const code = err?.response?.data?.code;
-      if (code === 'PRO_LIMIT_REACHED') {
+      if (code === 'PRO_LIMIT_REACHED' || err?.response?.data?.limitCode === 'PRO_LIMIT_REACHED') {
         Alert.alert(t('plan.limitTitle'), err?.response?.data?.error || '');
         return;
       }
@@ -1461,7 +1461,7 @@ export function PlanScreen() {
       Alert.alert(t('plan.customizeSuccessTitle'), t('plan.customizeSuccessDesc'));
     } catch (err: any) {
       const code = err?.response?.data?.code;
-      if (code === 'PRO_LIMIT_REACHED') {
+      if (code === 'PRO_LIMIT_REACHED' || err?.response?.data?.limitCode === 'PRO_LIMIT_REACHED') {
         Alert.alert(t('plan.limitTitle'), err?.response?.data?.error || '');
         return;
       }

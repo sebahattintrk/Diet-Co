@@ -1,5 +1,5 @@
 // frontend/src/components/PaywallModal.tsx
-// DietCo Plus (dietco_plus_monthly · günde 15 sohbet) ve Pro (dietco_pro_monthly · günde 30 sohbet).
+// DietCo Plus (dietco_plus_monthly · günde 15 mesaj) ve Pro (dietco_pro_monthly · günde 30 mesaj).
 // Satın alma/geri yükleme RevenueCat üzerinden yapılır; Plus/Pro yetkisi istemcide DEĞİL,
 // backend'in RevenueCat doğrulamasıyla (POST /api/subscription/sync) verilir.
 // App Store 3.1.1: kod uygulama içinde girilir, kullanım Apple'ın resmi teklif kodu ekranında tamamlanır.
@@ -48,12 +48,12 @@ const COPY = {
     restore: 'Geri Yükle',
     perMonth: '/ ay',
     popular: 'EN POPÜLER',
-    plusHighlight: 'Günde 15 AI Koç sohbeti',
-    proHighlight: 'Günde 30 AI Koç sohbeti',
+    plusHighlight: 'Günde 15 AI Koç mesajı',
+    proHighlight: 'Günde 30 AI Koç mesajı',
     perChat: 'Sohbet başına en fazla 10 mesaj',
-    f1Plus: 'Günde 15 AI Koç sohbeti',
-    f1Pro: 'Günde 30 AI Koç sohbeti',
-    f1Desc: 'Her sohbette 10 mesaja kadar kişisel analiz ve öğün kaydı. Haklar her gün 03:00’te yenilenir.',
+    f1Plus: 'Günde 15 AI Koç mesajı',
+    f1Pro: 'Günde 30 AI Koç mesajı',
+    f1Desc: 'Her sohbette 10 mesaja kadar kişisel analiz ve öğün kaydı. Mesaj hakların her gece 00:00’da yenilenir.',
     f2: 'Sınırsız günlük beslenme planı',
     f2Desc: '14 günlük ücretsiz dönemden sonra da her gün yeni, kişisel öğün planı.',
     f3: 'Evdeki malzemelerle öğün uyarlama',
@@ -90,12 +90,12 @@ const COPY = {
     restore: 'Restore',
     perMonth: '/ month',
     popular: 'MOST POPULAR',
-    plusHighlight: '15 AI Coach chats per day',
-    proHighlight: '30 AI Coach chats per day',
+    plusHighlight: '15 AI Coach messages per day',
+    proHighlight: '30 AI Coach messages per day',
     perChat: 'Up to 10 messages per chat',
-    f1Plus: '15 AI Coach chats per day',
-    f1Pro: '30 AI Coach chats per day',
-    f1Desc: 'Personal analysis and food logging, up to 10 messages per chat. Resets daily at 03:00 (Istanbul).',
+    f1Plus: '15 AI Coach messages per day',
+    f1Pro: '30 AI Coach messages per day',
+    f1Desc: 'Personal analysis and food logging, up to 10 messages per chat. Renews every night at 00:00 (Istanbul).',
     f2: 'Unlimited daily meal plans',
     f2Desc: 'A fresh personal meal plan every day, even after the 14-day free period.',
     f3: 'Meal customization from your pantry',
@@ -356,7 +356,7 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
             </TouchableOpacity>
 
             <View style={styles.couponSectionWrapper}>
-              <OfferCodeRedeem variant="link" onRedeemed={handleOfferRedeemed} />
+              <OfferCodeRedeem variant="row" onRedeemed={handleOfferRedeemed} />
             </View>
 
             <Text style={styles.guaranteeText}>{c.autoRenew}</Text>
@@ -468,11 +468,10 @@ const styles = StyleSheet.create({
   featureTitle: { fontSize: 12.5, fontWeight: '800', color: '#111827' },
   featureDesc: { fontSize: 11, color: '#6B7280', marginTop: 1 },
 
-
   buyBtn: { backgroundColor: '#059669', borderRadius: 16, paddingVertical: 14, alignItems: 'center' },
   buyBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
 
-  couponSectionWrapper: { marginTop: 12, alignItems: 'center', width: '100%' },
+  couponSectionWrapper: { marginTop: 14, width: '100%' },
 
   guaranteeText: { textAlign: 'center', fontSize: 10.5, color: '#9CA3AF', marginTop: 10, lineHeight: 14 },
   legalLinks: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 10 },

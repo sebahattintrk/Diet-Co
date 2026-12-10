@@ -2,14 +2,17 @@
 // AI Koç sohbeti.
 //  - Kimlik: requireAuth (index.js) → req.user.id. İstemcinin userId'sine güvenilmez.
 //  - Rıza: kullanıcı üçüncü taraf AI (Google Gemini) veri paylaşımını onaylamadıysa 403 AI_CONSENT_REQUIRED.
-//  - Kota: checkLimit (ai_usage + ai_turns, atomik). AI başarısız olursa hak İADE edilir.
+//  - Kota: checkLimit (ai_usage + ai_turns, atomik). Günlük kota = o gün tüm sohbetlerdeki toplam
+//    kullanıcı mesajı (Istanbul 00:00'da yenilenir); sohbet başına 10 mesaj. AI başarısız olursa hak İADE edilir.
+//  - GET /api/chat/quota → kalan günlük mesaj hakkı (sayaç değiştirmez).
 //  - Bağlam: aynı sohbetin (sessionId) son mesajları veritabanından okunur (istemci geçmişine güvenilmez).
 //  - Güvenlik: sağlık durumu, alerjiler ve sevmediği besinler her istekte sistem talimatına eklenir.
 
 const express = require('express');
 const db = require('../db');
 const checkLimit = require('../middleware/checkLimit');
-const { refundAiReservation } = require('../middleware/checkLimit');
+const { refundAiReservation, getAiQuotaStatus } = require('../middleware/checkLimit');
+const { effectiveTierWithLazyResync } = require('../services/subscription');
 const { publicUser } = require('../middleware/auth');
 const { buildSafetyProfile, buildSafetyPromptBlock } = require('../services/healthFilter');
 const { generate, isGeminiConfigured } = require('../services/gemini');
@@ -274,6 +277,20 @@ function buildSystemInstruction({ u, lang, weightUpdated, today, safetyBlock }) 
 // ---------------------------------------------------------------------------
 // POST /api/chat
 // ---------------------------------------------------------------------------
+// Kalan günlük AI Koç mesaj hakkı (ekrandaki "12 / 15" göstergesi için)
+router.get('/quota', async (req, res) => {
+  try {
+    const r = await db.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const user = r.rows[0];
+    if (!user) return res.status(404).json({ error: 'Kullanıcı bulunamadı.', code: 'USER_NOT_FOUND' });
+    const tier = await effectiveTierWithLazyResync(user);
+    return res.json({ quota: await getAiQuotaStatus(user.id, tier) });
+  } catch (err) {
+    console.error('AI kota durumu hatası:', err.message);
+    return res.status(503).json({ error: 'Kota durumu alınamadı.', code: 'QUOTA_SERVICE_UNAVAILABLE' });
+  }
+});
+
 router.post('/', requireAiConsent, checkLimit, async (req, res) => {
   const lang = resolveLang(req);
   const reservation = req.aiReservation;
@@ -349,7 +366,8 @@ router.post('/', requireAiConsent, checkLimit, async (req, res) => {
           sessionId: reservation.sessionId,
           tier: req.userTier,
           isPro: req.userIsPro,
-          remainingQuestions: req.remainingQuestions + (reservation.chargedDaily ? 1 : 0),
+          remainingQuestions: req.remainingQuestions + 1,
+          quota: { ...req.aiQuota, usedToday: Math.max(0, req.aiQuota.usedToday - 1), remaining: req.aiQuota.remaining + 1 },
         });
       }
       return res.status(503).json({
@@ -406,6 +424,8 @@ router.post('/', requireAiConsent, checkLimit, async (req, res) => {
       remainingQuestions: req.remainingQuestions,
       remainingChats: req.remainingQuestions,
       dailyLimit: req.dailyLimit,
+      usedToday: req.usedToday,
+      quota: req.aiQuota,
       tier: req.userTier,
       isPro: req.userIsPro,
       isPaid: req.userIsPaid,

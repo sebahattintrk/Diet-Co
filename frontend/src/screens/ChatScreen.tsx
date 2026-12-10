@@ -22,7 +22,7 @@ import {
   NativeModules,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -41,6 +41,32 @@ import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 
 const { width, height } = Dimensions.get('window');
 const MAX_TURNS_PER_CHAT = 10;
+const PLAN_DAILY_LIMITS: Record<SubscriptionTier, number> = { free: 3, plus: 15, pro: 30 };
+
+// Sunucudaki checkLimit.quotaSnapshot ile aynı şekil
+type AiQuota = {
+  tier?: SubscriptionTier;
+  dailyLimit: number;
+  usedToday: number;
+  remaining: number;
+  resetsAt?: string;
+  upgradeTier?: 'plus' | 'pro' | null;
+};
+
+function normalizeQuota(raw: any, fallbackTier: SubscriptionTier): AiQuota | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const dailyLimit = Number(raw.dailyLimit);
+  if (!Number.isFinite(dailyLimit) || dailyLimit <= 0) return null;
+  const remaining = Math.max(0, Math.min(dailyLimit, Number(raw.remaining ?? raw.remainingQuestions ?? 0)));
+  return {
+    tier: (raw.tier as SubscriptionTier) || fallbackTier,
+    dailyLimit,
+    remaining,
+    usedToday: Math.max(0, Number(raw.usedToday ?? dailyLimit - remaining)),
+    resetsAt: raw.resetsAt,
+    upgradeTier: raw.upgradeTier ?? (fallbackTier === 'free' ? 'plus' : fallbackTier === 'plus' ? 'pro' : null),
+  };
+}
 
 const CHAT_TR = {
   chat: {
@@ -67,6 +93,13 @@ const CHAT_TR = {
     maxTurnsTitle: 'Sohbet Limiti Doldu',
     maxTurnsDesc: 'Tek bir sohbette en fazla 10 konuşma yapabilirsin. Devam etmek için yeni bir sohbet başlat.',
     startNewChatBtn: 'Yeni Sohbet Aç',
+    quotaLabel: 'Bugünkü mesaj hakkın',
+    quotaRenews: '00:00’da yenilenir',
+    dailyLimitTitle: 'Günlük Mesaj Hakkın Doldu',
+    dailyLimitDesc: 'Bugünkü {{limit}} AI Koç mesaj hakkının tamamını kullandın. Hakların gece 00:00’da (TSİ) yenilenir.',
+    dailyLimitUpgradeHint: '{{plan}} ile günde {{next}} mesaj gönderebilirsin.',
+    upgradePlanBtn: 'Planı Yükselt',
+    okBtn: 'Tamam',
     heroGreeting: 'Sorabilirsiniz, {{name}}.',
     heroSub: 'Beslenme hedefin, kalori dengesi veya pratik tarifler hakkında konuşalım.',
     thinking: 'Koç hazırlıyor…',
@@ -131,6 +164,13 @@ const CHAT_EN = {
     maxTurnsTitle: 'Chat Limit Reached',
     maxTurnsDesc: 'Each conversation supports up to 10 messages. Start a new chat to continue.',
     startNewChatBtn: 'Start New Chat',
+    quotaLabel: 'Messages left today',
+    quotaRenews: 'renews at 00:00',
+    dailyLimitTitle: 'Daily Message Limit Reached',
+    dailyLimitDesc: 'You have used all {{limit}} AI Coach messages for today. They renew at midnight (Istanbul time).',
+    dailyLimitUpgradeHint: 'With {{plan}} you can send {{next}} messages per day.',
+    upgradePlanBtn: 'Upgrade Plan',
+    okBtn: 'OK',
     heroGreeting: 'Ask away, {{name}}.',
     heroSub: "Let's talk about your nutrition goals, calorie balance, or quick recipes.",
     thinking: 'Coach is thinking…',
@@ -454,6 +494,7 @@ export function ChatScreen() {
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [paywallInitialTier, setPaywallInitialTier] = useState<'plus' | 'pro'>('pro');
   const [consentVisible, setConsentVisible] = useState(false);
+  const [quota, setQuota] = useState<AiQuota | null>(null);
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -481,6 +522,61 @@ export function ChatScreen() {
       subHide.remove();
     };
   }, []);
+
+  // Kalan günlük mesaj hakkı — sunucu tek doğruluk kaynağıdır
+  const fetchQuota = useCallback(async () => {
+    try {
+      const res = await api.get('/api/chat/quota');
+      const q = normalizeQuota(res.data?.quota, userTier);
+      if (q) setQuota(q);
+    } catch (_) {}
+  }, [userTier]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchQuota();
+    }, [fetchQuota])
+  );
+
+  // Gece 00:00'da (TSİ) yenilenme anı geldiğinde göstergeyi tazele
+  useEffect(() => {
+    if (!quota?.resetsAt) return;
+    const ms = new Date(quota.resetsAt).getTime() - Date.now();
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 26 * 60 * 60 * 1000) return;
+    const id = setTimeout(fetchQuota, ms + 2000);
+    return () => clearTimeout(id);
+  }, [quota?.resetsAt, fetchQuota]);
+
+  const showDailyLimitAlert = (q: AiQuota | null, serverMessage?: string) => {
+    const limit = q?.dailyLimit ?? PLAN_DAILY_LIMITS[userTier];
+    const target = q?.upgradeTier ?? (userTier === 'free' ? 'plus' : userTier === 'plus' ? 'pro' : null);
+    const parts = [serverMessage || t('chat.dailyLimitDesc', { limit })];
+    if (target && !serverMessage) {
+      parts.push(
+        t('chat.dailyLimitUpgradeHint', {
+          plan: target === 'pro' ? 'DietCo Pro' : 'DietCo Plus',
+          next: PLAN_DAILY_LIMITS[target],
+        })
+      );
+    }
+    try {
+      Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Warning);
+    } catch (_) {}
+    if (!target) {
+      Alert.alert(t('chat.dailyLimitTitle'), parts.join('\n\n'), [{ text: t('chat.okBtn') }]);
+      return;
+    }
+    Alert.alert(t('chat.dailyLimitTitle'), parts.join('\n\n'), [
+      { text: t('chat.cancel'), style: 'cancel' },
+      {
+        text: t('chat.upgradePlanBtn'),
+        onPress: () => {
+          setPaywallInitialTier(target);
+          setPaywallVisible(true);
+        },
+      },
+    ]);
+  };
 
   const firstName = useMemo(() => {
     if (!user?.name) return t('chat.defaultFriendName');
@@ -582,6 +678,7 @@ export function ChatScreen() {
     const resolved: 'plus' | 'pro' = tier === 'plus' ? 'plus' : 'pro';
     try {
       await useUserStore.getState().refreshMe();
+      fetchQuota();
       queryClient.invalidateQueries();
       Alert.alert(
         t('chat.upgradeSuccessTitle'),
@@ -595,6 +692,12 @@ export function ChatScreen() {
   const send = async (text?: string) => {
     const content = (text ?? draft).trim();
     if (!content || isSending) return;
+
+    // Günlük toplam mesaj hakkı bittiyse istek atma (sunucu da ayrıca engeller)
+    if (quota && quota.remaining <= 0) {
+      showDailyLimitAlert(quota);
+      return;
+    }
 
     // Bir sohbette maksimum 10 konuşma sınırı
     if (userTurnCount >= MAX_TURNS_PER_CHAT) {
@@ -643,6 +746,11 @@ export function ChatScreen() {
         }
       );
       const res = response.data;
+      const nextQuota = normalizeQuota(res?.quota, userTier);
+      if (nextQuota) setQuota(nextQuota);
+      else if (Number.isFinite(Number(res?.remainingQuestions)) && Number(res?.dailyLimit) > 0) {
+        setQuota(normalizeQuota({ remaining: res.remainingQuestions, dailyLimit: res.dailyLimit }, userTier));
+      }
 
       try {
         Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Success);
@@ -708,6 +816,8 @@ export function ChatScreen() {
       const status = err?.response?.status;
       const errCode = err?.response?.data?.code;
       const errMsg = err?.response?.data?.error;
+      const errQuota = normalizeQuota(err?.response?.data?.quota, userTier);
+      if (errQuota) setQuota(errQuota);
       const restoreDraft = () => {
         saveSessionsToStorage(
           sessions.map((s) => (s.id === activeSessionId ? { ...s, messages: currentMsgs } : s))
@@ -741,20 +851,19 @@ export function ChatScreen() {
         errCode === 'LIMIT_REACHED'
       ) {
         restoreDraft();
-        try {
-          Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Warning);
-        } catch (_) {}
-
-        if (errCode === 'PRO_LIMIT_REACHED') {
-          Alert.alert(t('chat.limitTitle', { defaultValue: currentLang === 'en' ? 'Daily Limit Reached' : 'Günlük Limit Doldu' }), errMsg || '');
-        } else {
-          setPaywallInitialTier(errCode === 'PLUS_LIMIT_REACHED' ? 'pro' : userTier === 'plus' ? 'pro' : 'plus');
-          setPaywallVisible(true);
-        }
+        const dq =
+          errQuota ||
+          normalizeQuota(
+            { dailyLimit: err?.response?.data?.dailyLimit ?? PLAN_DAILY_LIMITS[userTier], remaining: 0 },
+            userTier
+          );
+        if (dq) setQuota({ ...dq, remaining: 0, usedToday: dq.dailyLimit });
+        showDailyLimitAlert(dq, errMsg);
         return;
       }
 
       // AI yanıt veremedi → sunucu hakkı iade etti; kullanıcıya bildir
+      fetchQuota();
       const failedMessages: ExtendedChatMessage[] = [...currentMsgs, { ...userMsg, failed: true }];
       if (errCode === 'AI_UNAVAILABLE' || errCode === 'QUOTA_SERVICE_UNAVAILABLE' || status === 503) {
         const withNotice: ExtendedChatMessage[] = [
@@ -862,6 +971,40 @@ export function ChatScreen() {
             style={styles.headerAccentLine}
           />
         </View>
+
+        {/* Kalan günlük mesaj hakkı */}
+        {quota && (
+          <View style={styles.quotaWrap}>
+            <Pressable
+              onPress={() => (quota.remaining <= 0 ? showDailyLimitAlert(quota) : undefined)}
+              style={[styles.quotaPill, quota.remaining <= 0 && styles.quotaPillEmpty]}
+              accessibilityLabel={`${t('chat.quotaLabel')}: ${quota.remaining} / ${quota.dailyLimit}`}
+            >
+              <Ionicons
+                name={quota.remaining <= 0 ? 'lock-closed' : 'chatbubble-ellipses-outline'}
+                size={13}
+                color={quota.remaining <= 0 ? '#DC2626' : '#047857'}
+              />
+              <Text style={styles.quotaLabel}>{t('chat.quotaLabel')}</Text>
+              <View style={styles.quotaTrack}>
+                <View
+                  style={[
+                    styles.quotaFill,
+                    {
+                      width: `${Math.round((quota.remaining / quota.dailyLimit) * 100)}%`,
+                      backgroundColor:
+                        quota.remaining <= 0 ? '#FCA5A5' : quota.remaining / quota.dailyLimit <= 0.2 ? '#F59E0B' : '#10B981',
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.quotaValue, quota.remaining <= 0 && { color: '#DC2626' }]}>
+                {quota.remaining} / {quota.dailyLimit}
+              </Text>
+            </Pressable>
+            {quota.remaining <= 0 && <Text style={styles.quotaRenew}>{t('chat.quotaRenews')}</Text>}
+          </View>
+        )}
 
         {/* Plus veya Pro üye olmayan kullanıcılar için promosyon banner'ı */}
         {!isPaidMember && (
@@ -1451,6 +1594,25 @@ const styles = StyleSheet.create({
   },
   avatarText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
 
+  quotaWrap: { paddingHorizontal: 14, paddingTop: 8, alignItems: 'center', zIndex: 90 },
+  quotaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    alignSelf: 'stretch',
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+  },
+  quotaPillEmpty: { borderColor: '#FECACA', backgroundColor: '#FFF5F5' },
+  quotaLabel: { fontSize: 11.5, fontWeight: '700', color: '#475569' },
+  quotaTrack: { flex: 1, height: 5, borderRadius: 3, backgroundColor: '#E2E8F0', overflow: 'hidden' },
+  quotaFill: { height: '100%', borderRadius: 3 },
+  quotaValue: { fontSize: 12.5, fontWeight: '900', color: '#065F46', minWidth: 42, textAlign: 'right' },
+  quotaRenew: { fontSize: 10.5, color: '#94A3B8', fontWeight: '600', marginTop: 3 },
   upgradeBannerWrapper: {
     paddingHorizontal: 14,
     paddingTop: 8,
