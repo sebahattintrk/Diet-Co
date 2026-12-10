@@ -1,5 +1,5 @@
 // frontend/src/polyfills.ts
-// React Native 0.88 `StyleSheet.absoluteFillObject` sabitini kaldırdı; yalnızca `absoluteFill` kaldı.
+// React Native 0.88 `StyleSheet.absoluteFill` sabitini kaldırdı; yalnızca `absoluteFill` kaldı.
 // Ana Sayfa, Plan, Sohbet ve Gelişim ekranlarındaki arka plan katmanları bu sabiti kullandığı için
 // gerçek cihazda `style={undefined}` oluyor ve gradyan arka planlar görünmüyordu.
 // Bu dosya, index.ts'de App'ten ÖNCE içe aktarılarak eski API'yi geriye dönük uyumlu hale getirir.

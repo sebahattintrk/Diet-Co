@@ -14,7 +14,6 @@ const deviceLanguage = Localization.getLocales()?.[0]?.languageCode;
 const initialLang: AppLanguage = deviceLanguage === 'tr' ? 'tr' : 'en';
 
 i18n.use(initReactI18next).init({
-  compatibilityJSON: 'v4',
   resources: {
     tr: { translation: tr },
     en: { translation: en },

@@ -8,7 +8,14 @@ import { TabNavigator } from './TabNavigator';
 import { AuthScreen } from '@/screens/AuthScreen';
 import { AiConsentModal } from '@/components/AiConsentModal';
 
-const Stack = createNativeStackNavigator();
+export type RootStackParamList = {
+  Auth: undefined;
+  Main: undefined;
+  ExerciseDetail: { id: string };
+  [key: string]: object | undefined;
+};
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
 const CONSENT_DISMISSED_KEY = (uid: number) => `@dietco_ai_consent_dismissed_${uid}`;
 
 export function RootNavigator() {

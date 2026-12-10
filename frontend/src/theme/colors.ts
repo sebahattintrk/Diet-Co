@@ -1,6 +1,7 @@
 export const colors = {
   // Zemin ve Arkaplanlar
   background: '#F8FAF8',
+  bg: '#F8FAF8',
   canvas: '#F8FAF8',
   surface: '#FFFFFF',
   card: '#FFFFFF',
@@ -23,6 +24,12 @@ export const colors = {
   textSecondary: '#64748B',
   textMuted: '#94A3B8',
   textWhite: '#FFFFFF',
+  // Bileşenlerin kullandığı ama tanımsız kalan (undefined renk) anahtarlar
+  textHi: '#064E3B',
+  textMid: '#64748B',
+  textLow: '#94A3B8',
+  surface2: '#F1F5F2',
+  primaryDim: 'rgba(16, 185, 129, 0.16)',
 
   // Form ve Kenarlıklar
   border: '#E2EFE7',

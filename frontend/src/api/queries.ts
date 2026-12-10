@@ -265,7 +265,7 @@ export function useChat(userId: number | null) {
     onSuccess: (data) => {
       // Backend'den güncel user döndüğünde Profil ve Ana Sayfayı o salise güncelle
       if (data?.user) {
-        useUserStore.getState().setUser(data.user);
+        useUserStore.getState().setUser(data.user as any);
         qc.invalidateQueries({ queryKey: ['dashboard'] });
         qc.invalidateQueries({ queryKey: ['meal-plan'] });
       }

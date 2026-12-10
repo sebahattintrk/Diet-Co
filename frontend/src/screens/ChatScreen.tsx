@@ -304,11 +304,11 @@ function DynamicAmbientBackground() {
   };
 
   return (
-    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <LinearGradient
         colors={['#F0FDF4', '#F8FAFC', '#F0FDFA', '#FFFFFF']}
         locations={[0, 0.4, 0.75, 1]}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
       <Animated.View style={[styles.auroraOrb, styles.orbTopRight, orb1Style]}>
         <LinearGradient
@@ -350,7 +350,7 @@ function DynamicAmbientBackground() {
 
       <LinearGradient
         colors={['rgba(255,255,255,0.35)', 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0.5)']}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
     </View>
   );
@@ -456,7 +456,7 @@ export function ChatScreen() {
   const [isSending, setIsSending] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
     if (Platform.OS !== 'ios' || !NativeModules.WatchBridge) return;

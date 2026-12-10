@@ -178,7 +178,7 @@ export default function App() {
   return (
     <SafeAreaProvider style={styles.container}>
       <QueryClientProvider client={queryClient}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F8FAF8" />
+        <StatusBar barStyle="dark-content" />
         <PageTransitionProvider>
           <View style={styles.container}>
             <RootNavigator />

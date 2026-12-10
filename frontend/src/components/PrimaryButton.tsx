@@ -2,7 +2,10 @@ import React from 'react';
 import { TouchableOpacity, Text, ActivityIndicator, StyleSheet, ViewStyle } from 'react-native';
 
 interface PrimaryButtonProps {
-  title: string;
+  title?: string;
+  /** `title` ile eş anlamlı (bazı ekranlar `label` kullanıyor) */
+  label?: string;
+  variant?: 'primary' | 'secondary' | string;
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
@@ -11,6 +14,8 @@ interface PrimaryButtonProps {
 
 export const PrimaryButton: React.FC<PrimaryButtonProps> = ({
   title,
+  label,
+  variant = 'primary',
   onPress,
   loading = false,
   disabled = false,
@@ -23,14 +28,15 @@ export const PrimaryButton: React.FC<PrimaryButtonProps> = ({
       disabled={disabled || loading}
       style={[
         styles.button,
+        variant === 'secondary' && styles.buttonSecondary,
         disabled && styles.buttonDisabled,
         style,
       ]}
     >
       {loading ? (
-        <ActivityIndicator color="#FFFFFF" />
+        <ActivityIndicator color={variant === 'secondary' ? '#059669' : '#FFFFFF'} />
       ) : (
-        <Text style={styles.text}>{title}</Text>
+        <Text style={[styles.text, variant === 'secondary' && styles.textSecondary]}>{title ?? label ?? ''}</Text>
       )}
     </TouchableOpacity>
   );
@@ -49,6 +55,14 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 10,
     elevation: 4,
+  },
+  buttonSecondary: {
+    backgroundColor: '#ECFDF5',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  textSecondary: {
+    color: '#059669',
   },
   buttonDisabled: {
     backgroundColor: '#A7F3D0',

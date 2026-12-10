@@ -196,7 +196,7 @@ export function ProgressPhotosScreen() {
         contentContainerStyle={{ paddingBottom: 130, paddingHorizontal: 16 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={q.isFetching && !q.isLoading} onRefresh={q.refetch} tintColor={colors.textLow} />
+          <RefreshControl refreshing={q.isFetching && !q.isLoading} onRefresh={() => { q.refetch(); }} tintColor={colors.textLow} />
         }
       >
         {/* Recent comparison */}

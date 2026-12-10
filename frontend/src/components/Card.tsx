@@ -4,13 +4,15 @@ import { View, ViewProps } from 'react-native';
 interface CardProps extends ViewProps {
   variant?: 'white' | 'softGreen';
   className?: string;
+  padded?: boolean;
 }
 
 export const Card: React.FC<CardProps> = ({ 
   children, 
   variant = 'white', 
   className = '', 
-  style, 
+  style,
+  padded: _padded,
   ...props 
 }) => {
   const bgStyle = variant === 'white' 

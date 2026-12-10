@@ -342,7 +342,7 @@ function Surface({
           colors={gradient}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFillObject}
+          style={StyleSheet.absoluteFill}
         />
         <View style={[fill && { flex: 1 }, contentStyle]}>{children}</View>
       </View>
@@ -506,8 +506,8 @@ function Orb({
 
 function Background() {
   return (
-    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
-      <LinearGradient colors={GRAD_BG} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFillObject} />
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <LinearGradient colors={GRAD_BG} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFill} />
       <Orb size={SCREEN_W * 1.1} rgb="16,185,129" alpha={0.025} style={{ top: -SCREEN_H * 0.06, right: -SCREEN_W * 0.4 }} />
       <Orb size={SCREEN_W * 0.9} rgb="186,230,253" alpha={0.04} style={{ bottom: SCREEN_H * 0.05, left: -SCREEN_W * 0.45 }} />
     </View>

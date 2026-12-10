@@ -157,7 +157,7 @@ export function MealPhotoScreen() {
         refreshControl={
           <RefreshControl
             refreshing={list.isFetching && !list.isLoading}
-            onRefresh={list.refetch}
+            onRefresh={() => { list.refetch(); }}
             tintColor={colors.textLow}
           />
         }

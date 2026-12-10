@@ -418,8 +418,8 @@ const redirectUri = AuthSession.makeRedirectUri({
   const [height, setHeight] = useState('');
   const [weight, setWeight] = useState('');
 
-  const monthInputRef = useRef<TextInput>(null);
-  const yearInputRef = useRef<TextInput>(null);
+  const monthInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const yearInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [waistCm, setWaistCm] = useState('');
   const [armCm, setArmCm] = useState('');
