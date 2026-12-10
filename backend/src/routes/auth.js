@@ -39,6 +39,19 @@ const codeVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, keyPref
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const EMAIL_REG_TTL = `${codes.VERIFIED_WINDOW_MIN}m`;
 
+// 500 yanıtlarında gerçek nedeni kaybetmemek için: loga tam ayrıntı, kullanıcıya kısa hata kodu
+// (SQLSTATE ör. 42703 / bağlantı kodu ör. ECONNRESET). Kod, hassas veri içermez.
+function serverFailure(res, err, { label, tr, en }) {
+  const ref = String((err && (err.code || err.name)) || 'ERR').slice(0, 24);
+  const describe = typeof db.describeDbError === 'function' ? db.describeDbError(err) : String(err?.message || err);
+  console.error(`${label}: ${describe}`, err && err.stack ? `\n${err.stack}` : '');
+  return res.status(500).json({
+    error: `${en ? en : tr} (${en ? 'error code' : 'hata kodu'}: ${ref})`,
+    code: 'SERVER_ERROR',
+    ref,
+  });
+}
+
 function sessionFor(user) {
   return signSessionToken(user.id, user.session_version);
 }
@@ -569,8 +582,11 @@ router.post('/register/start', codeSendLimiter, async (req, res) => {
       resendIn: codes.RESEND_COOLDOWN_SEC,
     });
   } catch (err) {
-    console.error('Kayıt başlatma hatası:', err.message);
-    return res.status(500).json({ error: en ? 'Could not start sign-up. Please try again.' : 'Kayıt başlatılamadı. Lütfen tekrar dene.' });
+    return serverFailure(res, err, {
+      label: 'Kayıt başlatma hatası',
+      tr: 'Kayıt başlatılamadı. Lütfen tekrar dene.',
+      en: en ? 'Could not start sign-up. Please try again.' : null,
+    });
   }
 });
 
@@ -592,8 +608,11 @@ router.post('/register/resend', codeSendLimiter, async (req, res) => {
     }
     return res.json({ success: true, resendIn: codes.RESEND_COOLDOWN_SEC, expiresIn: codes.CODE_TTL_MIN * 60 });
   } catch (err) {
-    console.error('Kod yeniden gönderme hatası:', err.message);
-    return res.status(500).json({ error: en ? 'Could not send the code.' : 'Kod gönderilemedi.' });
+    return serverFailure(res, err, {
+      label: 'Kod yeniden gönderme hatası',
+      tr: 'Kod gönderilemedi.',
+      en: en ? 'Could not send the code.' : null,
+    });
   }
 });
 
@@ -628,8 +647,11 @@ router.post('/register/verify', codeVerifyLimiter, async (req, res) => {
       registrationToken: signRegistrationToken({ provider: 'email', email, name: row.payload?.name, codeId: row.id }, EMAIL_REG_TTL),
     });
   } catch (err) {
-    console.error('Kayıt doğrulama hatası:', err.message);
-    return res.status(500).json({ error: en ? 'Verification failed. Please try again.' : 'Doğrulama yapılamadı. Lütfen tekrar dene.' });
+    return serverFailure(res, err, {
+      label: 'Kayıt doğrulama hatası',
+      tr: 'Doğrulama yapılamadı. Lütfen tekrar dene.',
+      en: en ? 'Verification failed. Please try again.' : null,
+    });
   }
 });
 
@@ -687,11 +709,10 @@ router.post('/complete-registration', authLimiter, async (req, res) => {
       await codes.consumeRow(row.id);
       return res.status(201).json({ success: true, token, user });
     } catch (err) {
-      console.error('Kayıt Tamamlama Hatası:', err.message);
       if (err.code === '23505') {
         return res.status(409).json({ error: en ? 'This e-mail is already registered.' : 'Bu e-posta adresi zaten kullanımda.', code: 'EMAIL_IN_USE' });
       }
-      return res.status(500).json({ error: en ? 'Registration failed.' : 'Kayıt tamamlanamadı.' });
+      return serverFailure(res, err, { label: 'Kayıt Tamamlama Hatası', tr: 'Kayıt tamamlanamadı.', en: en ? 'Registration failed.' : null });
     }
   }
 
@@ -738,8 +759,11 @@ router.post('/login/verify', codeVerifyLimiter, async (req, res) => {
     );
     return res.json({ success: true, token: sessionFor(r.rows[0]), user: withTier(r.rows[0]) });
   } catch (err) {
-    console.error('Giriş doğrulama hatası:', err.message);
-    return res.status(500).json({ error: en ? 'Verification failed. Please try again.' : 'Doğrulama yapılamadı. Lütfen tekrar dene.' });
+    return serverFailure(res, err, {
+      label: 'Giriş doğrulama hatası',
+      tr: 'Doğrulama yapılamadı. Lütfen tekrar dene.',
+      en: en ? 'Verification failed. Please try again.' : null,
+    });
   }
 });
 
@@ -813,8 +837,11 @@ router.post('/password/verify-code', codeVerifyLimiter, async (req, res) => {
     if (!result.ok) return codeErrorResponse(res, result, en);
     return res.json({ success: true, resetToken: signResetToken({ email, codeId: result.row.id }) });
   } catch (err) {
-    console.error('Sıfırlama kodu doğrulama hatası:', err.message);
-    return res.status(500).json({ error: en ? 'Verification failed. Please try again.' : 'Doğrulama yapılamadı. Lütfen tekrar dene.' });
+    return serverFailure(res, err, {
+      label: 'Sıfırlama kodu doğrulama hatası',
+      tr: 'Doğrulama yapılamadı. Lütfen tekrar dene.',
+      en: en ? 'Verification failed. Please try again.' : null,
+    });
   }
 });
 

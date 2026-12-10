@@ -28,26 +28,96 @@ pool.on('error', (err) => {
   console.error('Beklenmeyen PostgreSQL havuz hatası:', err.message);
 });
 
+// Neon (sunucusuz PostgreSQL) boşta kalan hesaplamayı uyutur; havuzdaki bağlantı bu sırada kopabilir
+// ve sonraki ilk istek "Connection terminated unexpectedly" gibi bir hatayla düşer. Bu tür GEÇİCİ
+// bağlantı hatalarında yalnızca güvenli durumlarda bir kez yeniden denenir:
+//   - tek başına SELECT sorguları (yan etkisiz),
+//   - COMMIT gönderilmeden önce kopan transaction'lar (değişiklik zaten geri alınmıştır).
+const TRANSIENT_CODES = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN',
+  '57P01', '57P02', '57P03', '08000', '08001', '08003', '08004', '08006',
+]);
+
+function isTransientDbError(err) {
+  if (!err) return false;
+  if (TRANSIENT_CODES.has(err.code)) return true;
+  return /Connection terminated|connection timeout|timeout exceeded when trying to connect|Client has encountered a connection error|server closed the connection|terminating connection|Connection ended/i.test(
+    String(err.message || '')
+  );
+}
+
+// Loglar için okunur hata özeti (SQLSTATE, tablo/kolon, ayrıntı)
+function describeDbError(err) {
+  if (!err) return 'bilinmeyen hata';
+  const parts = [`[${err.code || err.name || 'ERR'}] ${err.message}`];
+  if (err.table) parts.push(`tablo=${err.table}`);
+  if (err.column) parts.push(`kolon=${err.column}`);
+  if (err.constraint) parts.push(`kısıt=${err.constraint}`);
+  if (err.detail) parts.push(`ayrıntı=${err.detail}`);
+  if (err.hint) parts.push(`ipucu=${err.hint}`);
+  return parts.join(' | ');
+}
+
+async function query(text, params) {
+  try {
+    return await pool.query(text, params);
+  } catch (err) {
+    if (!isTransientDbError(err) || !/^\s*SELECT\b/i.test(String(text))) throw err;
+    console.warn('↻ Geçici veritabanı bağlantı hatası, sorgu yeniden deneniyor:', describeDbError(err));
+    return pool.query(text, params);
+  }
+}
+
 // Tek bağlantı üzerinde transaction çalıştırır. fn(client) hata atarsa ROLLBACK yapılır.
-async function withTransaction(fn) {
-  const client = await pool.connect();
+// fn yalnızca client üzerinden veritabanı işi yapmalıdır (yeniden denenebilir olmalı).
+async function withTransaction(fn, attempt = 1) {
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    if (attempt === 1 && isTransientDbError(err)) {
+      console.warn('↻ Veritabanına bağlanılamadı, yeniden deneniyor:', describeDbError(err));
+      return withTransaction(fn, 2);
+    }
+    throw err;
+  }
+
+  let commitSent = false;
+  let released = false;
+  const release = (err) => {
+    if (released) return;
+    released = true;
+    client.release(err);
+  };
+
   try {
     await client.query('BEGIN');
     const result = await fn(client);
+    commitSent = true;
     await client.query('COMMIT');
+    release();
     return result;
   } catch (err) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (_) {}
+    const transient = isTransientDbError(err);
+    if (!transient) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (_) {}
+    }
+    // Kopmuş bağlantı havuza geri konmaz (release(err) bağlantıyı yok eder)
+    release(transient ? err : undefined);
+    if (attempt === 1 && transient && !commitSent) {
+      console.warn('↻ Transaction sırasında bağlantı koptu, yeniden deneniyor:', describeDbError(err));
+      return withTransaction(fn, 2);
+    }
     throw err;
-  } finally {
-    client.release();
   }
 }
 
 module.exports = {
-  query: (text, params) => pool.query(text, params),
+  query,
   withTransaction,
+  isTransientDbError,
+  describeDbError,
   pool,
 };

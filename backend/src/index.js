@@ -119,6 +119,51 @@ async function autoMigrate() {
   console.log('✓ AUTO_MIGRATE tamamlandı');
 }
 
+// Kimlik doğrulama tablolarının canlı şemasını denetler (yalnızca okur, değiştirmez).
+// Elle oluşturulmuş / farklı tipte bir kolon varsa Render loguna tam olarak hangisi olduğu yazılır.
+const AUTH_SCHEMA = {
+  users: {
+    email: 'text', password_hash: 'text', auth_provider: 'text', google_sub: 'text', apple_sub: 'text',
+    email_verified_at: 'timestamp with time zone', session_version: 'integer', password_changed_at: 'timestamp with time zone',
+    updated_at: 'timestamp with time zone',
+  },
+  email_codes: {
+    id: 'integer', email: 'text', purpose: 'text', code_hash: 'text', attempts: 'integer', payload: 'jsonb',
+    expires_at: 'timestamp with time zone', last_sent_at: 'timestamp with time zone', send_count: 'integer',
+    window_start: 'timestamp with time zone', verified_at: 'timestamp with time zone', consumed_at: 'timestamp with time zone',
+  },
+};
+
+async function checkAuthSchema() {
+  try {
+    const r = await db.query(
+      `SELECT table_name, column_name, data_type FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = ANY($1::text[])`,
+      [Object.keys(AUTH_SCHEMA)]
+    );
+    const actual = {};
+    for (const row of r.rows) (actual[row.table_name] ||= {})[row.column_name] = row.data_type;
+    const problems = [];
+    for (const [table, cols] of Object.entries(AUTH_SCHEMA)) {
+      if (!actual[table]) {
+        problems.push(`${table} tablosu YOK`);
+        continue;
+      }
+      for (const [col, type] of Object.entries(cols)) {
+        if (!actual[table][col]) problems.push(`${table}.${col} kolonu YOK`);
+        else if (actual[table][col] !== type) problems.push(`${table}.${col} tipi "${actual[table][col]}" (beklenen "${type}")`);
+      }
+    }
+    if (problems.length) {
+      console.error('🚨 Kimlik doğrulama şeması uyumsuz → e-posta doğrulama/kayıt hata verebilir:\n   - ' + problems.join('\n   - '));
+    } else {
+      console.log('✓ Kimlik doğrulama şeması (users, email_codes) uyumlu');
+    }
+  } catch (err) {
+    console.warn('Şema denetimi yapılamadı:', err.message);
+  }
+}
+
 async function start() {
   try {
     await autoMigrate();
@@ -127,6 +172,7 @@ async function start() {
     process.exit(1);
   }
 
+  await checkAuthSchema();
   if (!isGeminiConfigured()) console.warn('⚠️ GEMINI_API_KEY tanımlı değil → AI Koç kapalı, öğün planları güvenli yedek menüden.');
   else console.log(`🤖 Gemini modeli: ${modelFor('default')} (sohbet: ${modelFor('chat')})`);
   if (!isRevenueCatConfigured()) console.warn('⚠️ REVENUECAT_SECRET_API_KEY tanımlı değil → satın alımlar sunucuda DOĞRULANAMAZ.');
@@ -149,3 +195,4 @@ if (require.main === module) {
 }
 
 module.exports = app;
+module.exports.checkAuthSchema = checkAuthSchema;
