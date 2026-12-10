@@ -524,12 +524,15 @@ export function ChatScreen() {
   }, []);
 
   // Kalan günlük mesaj hakkı — sunucu tek doğruluk kaynağıdır
-  const fetchQuota = useCallback(async () => {
+  const fetchQuota = useCallback(async (): Promise<AiQuota | null> => {
     try {
       const res = await api.get('/api/chat/quota');
       const q = normalizeQuota(res.data?.quota, userTier);
       if (q) setQuota(q);
-    } catch (_) {}
+      return q;
+    } catch (_) {
+      return null;
+    }
   }, [userTier]);
 
   useFocusEffect(
@@ -678,7 +681,13 @@ export function ChatScreen() {
     const resolved: 'plus' | 'pro' = tier === 'plus' ? 'plus' : 'pro';
     try {
       await useUserStore.getState().refreshMe();
-      fetchQuota();
+      // Yükseltmede sunucu bugünkü sayacı sıfırladı → göstergeyi beklemeden yeni plana göre güncelle
+      setQuota((prev) =>
+        prev
+          ? { ...prev, tier: resolved, dailyLimit: PLAN_DAILY_LIMITS[resolved], remaining: PLAN_DAILY_LIMITS[resolved], usedToday: 0, upgradeTier: resolved === 'plus' ? 'pro' : null }
+          : prev
+      );
+      await fetchQuota();
       queryClient.invalidateQueries();
       Alert.alert(
         t('chat.upgradeSuccessTitle'),
@@ -693,10 +702,14 @@ export function ChatScreen() {
     const content = (text ?? draft).trim();
     if (!content || isSending) return;
 
-    // Günlük toplam mesaj hakkı bittiyse istek atma (sunucu da ayrıca engeller)
+    // Günlük toplam mesaj hakkı bittiyse istek atma (sunucu da ayrıca engeller).
+    // Yerel değer bayat olabilir (ör. az önce plan yükseltildi) → önce sunucudan tazele.
     if (quota && quota.remaining <= 0) {
-      showDailyLimitAlert(quota);
-      return;
+      const fresh = await fetchQuota();
+      if (!fresh || fresh.remaining <= 0) {
+        showDailyLimitAlert(fresh || quota);
+        return;
+      }
     }
 
     // Bir sohbette maksimum 10 konuşma sınırı

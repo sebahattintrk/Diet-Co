@@ -4,6 +4,7 @@
 // (veya imzası doğrulanmış webhook olayından) türetilir.
 
 const db = require('../db');
+const { getAiQuotaDateString } = require('../utils/time');
 
 const RC_API_BASE = 'https://api.revenuecat.com/v1';
 const RC_TIMEOUT_MS = 8000;
@@ -148,23 +149,77 @@ function legacyCouponTier(userRow, now = Date.now()) {
   return null;
 }
 
+// AI kota rezervasyonuyla (middleware/checkLimit.js) aynı advisory kilit ad alanı:
+// tier değişimi ve sayaç sıfırlama, aynı kullanıcının mesaj rezervasyonlarıyla sıralı çalışır.
+const AI_QUOTA_LOCK_NAMESPACE = 734512;
+
+// Tier değişiminden ÖNCEKİ katman: süresi dolmuş görünse bile doğrulanmış kaynaktan yazılmış
+// son tier esas alınır. Böylece kaçırılmış bir yenileme (lazy resync) "yükseltme" sayılmaz.
+function previousTierForUpgrade(userRow) {
+  if (!userRow) return 'free';
+  const raw = String(userRow.subscription_tier || '').toLowerCase();
+  const verified = VERIFIED_SOURCES.has(String(userRow.subscription_source || '').toLowerCase());
+  const stored = (raw === 'plus' || raw === 'pro') && verified ? raw : 'free';
+  return maxTier(stored, effectiveTier(userRow));
+}
+
+/**
+ * Doğrulanmış tier'ı yazar. Gerçek bir ÜST plana geçişte (free→plus, free→pro, plus→pro)
+ * bugünkü AI Koç mesaj sayacını sıfırlar; yeni planın tam günlük kotası hemen kullanılabilir.
+ *
+ * Kötüye kullanım koruması:
+ *  - Aynı planın geri yüklenmesi (restore), yenileme veya düşüş sayacı SIFIRLAMAZ.
+ *  - Aynı gün aynı plana yükseltme için sıfırlama en fazla BİR kez yapılır
+ *    (ai_usage.upgrade_reset_tier); iade → yeniden satın alma döngüsü kotayı tekrar açmaz.
+ */
 async function applyTier(userId, { tier, productId, expiresAt, source }) {
   const safeTier = TIERS.includes(tier) ? tier : 'free';
-  const r = await db.query(
-    `UPDATE users
-        SET subscription_tier       = $1,
-            is_premium              = $2,
-            subscription_product_id = $3,
-            subscription_expires_at = $4,
-            subscription_source     = $5,
-            subscription_synced_at  = NOW(),
-            revenuecat_app_user_id  = COALESCE(revenuecat_app_user_id, $6),
-            updated_at              = NOW()
-      WHERE id = $7
-      RETURNING *`,
-    [safeTier, safeTier !== 'free', productId || null, expiresAt || null, source || null, String(userId), userId]
-  );
-  return r.rows[0] || null;
+  return db.withTransaction(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock($1, $2)', [AI_QUOTA_LOCK_NAMESPACE, Number(userId)]);
+    const before = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [userId]);
+    const previousTier = previousTierForUpgrade(before.rows[0]);
+
+    const r = await client.query(
+      `UPDATE users
+          SET subscription_tier       = $1::text,
+              is_premium              = $2,
+              subscription_product_id = $3::text,
+              subscription_expires_at = $4::timestamptz,
+              subscription_source     = $5::text,
+              subscription_synced_at  = NOW(),
+              revenuecat_app_user_id  = COALESCE(revenuecat_app_user_id, $6::text),
+              updated_at              = NOW()
+        WHERE id = $7
+        RETURNING *`,
+      [safeTier, safeTier !== 'free', productId || null, expiresAt || null, source || null, String(userId), userId]
+    );
+    const updated = r.rows[0] || null;
+    if (!updated) return null;
+
+    const verifiedNow = VERIFIED_SOURCES.has(String(source || '').toLowerCase());
+    if (verifiedNow && safeTier !== 'free' && TIER_RANK[safeTier] > TIER_RANK[previousTier]) {
+      const usageDate = getAiQuotaDateString();
+      const reset = await client.query(
+        `INSERT INTO ai_usage (user_id, usage_date, chats_started, messages_sent, upgrade_reset_tier, updated_at)
+         VALUES ($1, $2::date, 0, 0, $3::text, NOW())
+         ON CONFLICT (user_id, usage_date) DO UPDATE
+           SET messages_sent      = 0,
+               upgrade_reset_tier = EXCLUDED.upgrade_reset_tier,
+               updated_at         = NOW()
+         WHERE ai_usage.upgrade_reset_tier IS NULL
+            OR (CASE ai_usage.upgrade_reset_tier WHEN 'pro' THEN 2 WHEN 'plus' THEN 1 ELSE 0 END)
+             < (CASE EXCLUDED.upgrade_reset_tier WHEN 'pro' THEN 2 WHEN 'plus' THEN 1 ELSE 0 END)
+         RETURNING messages_sent`,
+        [userId, usageDate, safeTier]
+      );
+      if (reset.rows.length) {
+        console.log(`⬆️  Plan yükseltmesi (kullanıcı ${userId}): ${previousTier} → ${safeTier}; bugünkü AI Koç sayacı sıfırlandı.`);
+      }
+      Object.defineProperty(updated, '_aiQuotaReset', { value: reset.rows.length > 0, enumerable: false });
+    }
+    Object.defineProperty(updated, '_previousTier', { value: previousTier, enumerable: false });
+    return updated;
+  });
 }
 
 // Kullanıcının aboneliğini RevenueCat'ten doğrulayıp veritabanına yazar.
@@ -193,6 +248,8 @@ async function syncUserSubscription(userId) {
   return {
     ok: true,
     tier: resolved.tier,
+    previousTier: updated?._previousTier ?? null,
+    upgraded: Boolean(updated?._aiQuotaReset),
     productId: resolved.productId,
     expiresAt: resolved.expiresAt,
     isSandbox: resolved.isSandbox ?? null,

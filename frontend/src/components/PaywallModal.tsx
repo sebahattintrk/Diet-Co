@@ -28,6 +28,7 @@ import {
   purchaseTier,
   restorePurchases,
   syncSubscriptionWithBackend,
+  syncUntilTier,
 } from '@/services/subscription';
 import { LEGAL_URLS } from '@/constants/legal';
 import { OfferCodeRedeem } from '@/components/OfferCodeRedeem';
@@ -170,7 +171,9 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
 
   // Mağaza onayından sonra yetkiyi SUNUCUDA doğrulat ve uygulama durumunu sunucu cevabıyla güncelle
   const applyVerifiedTier = async (storeTier: 'free' | 'plus' | 'pro', mode: 'purchase' | 'restore') => {
-    const result = await syncSubscriptionWithBackend();
+    // Satın almada RevenueCat gecikmesine karşı sunucu yeni planı görene kadar bekle
+    const result =
+      mode === 'purchase' && storeTier !== 'free' ? await syncUntilTier(storeTier) : await syncSubscriptionWithBackend();
     if (result.user) await setUser(result.user);
 
     const verifiedTier = result.verified ? result.tier : storeTier;

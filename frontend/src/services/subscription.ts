@@ -156,17 +156,42 @@ export type SyncResult = {
   tier: Tier;
   user?: any;
   verified: boolean;
+  /** Sunucudaki güncel AI Koç kotası (yükseltmede sayaç sıfırlanmış olarak döner) */
+  quota?: any;
+  /** Bu senkronizasyon gerçek bir üst plana geçişi kaydetti mi */
+  upgraded?: boolean;
 };
+
+const TIER_RANK: Record<Tier, number> = { free: 0, plus: 1, pro: 2 };
 
 // Backend'e "RevenueCat'ten doğrula ve kaydet" der. Backend istemciye değil RevenueCat'e güvenir.
 export async function syncSubscriptionWithBackend(): Promise<SyncResult> {
   try {
     const res = await api.post('/api/subscription/sync', {});
-    return { tier: (res.data?.tier as Tier) || 'free', user: res.data?.user, verified: true };
+    return {
+      tier: (res.data?.tier as Tier) || 'free',
+      user: res.data?.user,
+      verified: true,
+      quota: res.data?.quota,
+      upgraded: Boolean(res.data?.upgraded),
+    };
   } catch (err: any) {
     const data = err?.response?.data;
     return { tier: (data?.tier as Tier) || 'free', user: data?.user, verified: false };
   }
+}
+
+/**
+ * Satın almadan hemen sonra RevenueCat yeni planı birkaç saniye geç gösterebilir
+ * (özellikle Sandbox'ta Plus → Pro). Sunucu beklenen planı görene kadar kısa aralıklarla tekrar dener.
+ */
+export async function syncUntilTier(expected: Tier, attempts = 4): Promise<SyncResult> {
+  let result = await syncSubscriptionWithBackend();
+  for (let i = 1; i < attempts && TIER_RANK[result.tier] < TIER_RANK[expected]; i++) {
+    await new Promise((r) => setTimeout(r, 1500 * i));
+    result = await syncSubscriptionWithBackend();
+  }
+  return result;
 }
 
 export async function purchaseTier(tier: PaidTier, pkg?: PurchasesPackage | null) {

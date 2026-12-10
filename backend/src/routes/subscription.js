@@ -35,10 +35,15 @@ async function handleSync(req, res) {
       });
     }
     const tier = result.tier;
+    // Yükseltmeden sonra istemci kota göstergesini sayfa yenilemeden güncelleyebilsin
+    const quota = await getAiQuotaStatus(req.user.id, tier).catch(() => null);
     return res.json({
       success: true,
       ok: true,
       tier,
+      previousTier: result.previousTier || null,
+      upgraded: Boolean(result.upgraded),
+      quota,
       productId: result.productId || null,
       expiresAt: result.expiresAt || null,
       limits: limitsForTier(tier),

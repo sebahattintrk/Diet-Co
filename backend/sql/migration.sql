@@ -223,3 +223,6 @@ UPDATE users SET email_verified_at = COALESCE(created_at, NOW())
  WHERE email_verified_at IS NULL AND (google_sub IS NOT NULL OR apple_sub IS NOT NULL);
 
 COMMIT;
+
+-- Aynı gün plan yükseltmesinde AI Koç sayacı en fazla bir kez sıfırlanır (applyTier)
+ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS upgrade_reset_tier TEXT;

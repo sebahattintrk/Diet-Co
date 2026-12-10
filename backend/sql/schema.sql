@@ -282,3 +282,6 @@ CREATE TABLE IF NOT EXISTS meal_photos (
   user_protein_g      NUMERIC(5,1),
   created_at          TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Aynı gün plan yükseltmesinde AI Koç sayacı en fazla bir kez sıfırlanır (applyTier)
+ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS upgrade_reset_tier TEXT;
