@@ -76,7 +76,7 @@ api.interceptors.response.use(
 
     const code = data?.code;
     const url = String(error?.config?.url || '');
-    const isAuthCall = /\/api\/auth\/(login|google|apple|complete-)/.test(url);
+    const isAuthCall = /\/api\/auth\/(login|google|apple|complete-|register\/|password\/)/.test(url);
     if (status === 401 && !isAuthCall && (code === 'TOKEN_INVALID' || code === 'AUTH_REQUIRED')) {
       if (unauthorizedHandler && !unauthorizedFiring) {
         unauthorizedFiring = true;

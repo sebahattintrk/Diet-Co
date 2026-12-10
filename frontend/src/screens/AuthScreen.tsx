@@ -30,6 +30,24 @@ import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 import Constants from 'expo-constants';
 import * as AuthSession from 'expo-auth-session';
 
+import {
+  AC,
+  AuthBackground,
+  AuthCard,
+  AuthField,
+  FadeSlide,
+  GradientButton,
+  Notice,
+  PasswordStrength,
+  TextLink,
+  haptic,
+  isPasswordValid,
+} from './auth/AuthUI';
+import { VerifyCodePanel } from './auth/VerifyCodePanel';
+import { ForgotPasswordFlow } from './auth/ForgotPasswordFlow';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 WebBrowser.maybeCompleteAuthSession();
 
 const AUTH_TR = {
@@ -60,7 +78,7 @@ const AUTH_TR = {
     kvkkLink: 'KVKK Aydınlatma Metni',
     termsSuffix: "'ni okudum, kabul ediyorum.",
     loginBtn: 'Giriş Yap',
-    continueCreateProfile: 'Devam Et (Profilini Oluştur) →',
+    continueCreateProfile: 'Doğrulama Kodu Gönder',
     missingInfoTitle: 'Eksik Bilgi',
     missingEmailPass: 'Lütfen e-posta ve şifrenizi girin.',
     loginFailedTitle: 'Giriş Yapılamadı',
@@ -69,7 +87,7 @@ const AUTH_TR = {
     passMismatchTitle: 'Şifre Uyuşmazlığı',
     passMismatchDesc: 'Girdiğiniz şifreler birbiriyle eşleşmiyor.',
     securityWarnTitle: 'Güvenlik Uyarısı',
-    securityWarnDesc: 'Şifreniz en az 6 karakterden oluşmalıdır.',
+    securityWarnDesc: 'Şifren en az 8 karakter olmalı ve en az bir harf ile bir rakam içermeli.',
     consentRequiredTitle: 'Onay Gerekiyor',
     consentRequiredDesc: 'Lütfen Kullanım Koşulları ve KVKK metnini onaylayın.',
     step1Badge: 'ADIM 1 / 6',
@@ -222,7 +240,7 @@ const AUTH_EN = {
     passMismatchTitle: 'Password Mismatch',
     passMismatchDesc: 'The passwords you entered do not match.',
     securityWarnTitle: 'Security Notice',
-    securityWarnDesc: 'Your password must be at least 6 characters long.',
+    securityWarnDesc: 'Your password must be at least 8 characters and contain a letter and a number.',
     consentRequiredTitle: 'Consent Required',
     consentRequiredDesc: 'Please accept the Terms of Use and Privacy Policy.',
     step1Badge: 'STEP 1 / 6',
@@ -343,7 +361,7 @@ try {
   i18n.addResourceBundle('en', 'translation', AUTH_EN, true, true);
 } catch (_) {}
 
-type Step = 'auth' | 'goal' | 'biometrics' | 'measurements' | 'activity' | 'health' | 'lifestyle' | 'processing';
+type Step = 'auth' | 'verify' | 'forgot' | 'goal' | 'biometrics' | 'measurements' | 'activity' | 'health' | 'lifestyle' | 'processing';
 type LegalModalType = 'terms' | 'kvkk' | null;
 
 const GOAL_DEFS = [
@@ -405,6 +423,18 @@ const redirectUri = AuthSession.makeRedirectUri({
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [agreedTerms, setAgreedTerms] = useState(false);
+
+  // E-posta doğrulamalı kayıt / doğrulanmamış eski hesap girişi
+  const [formError, setFormError] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState('');
+  const [pendingFingerprint, setPendingFingerprint] = useState('');
+  const [verifyPurpose, setVerifyPurpose] = useState<'register' | 'login'>('register');
+  const [verifyResendIn, setVerifyResendIn] = useState(60);
+  const [isEmailRegistration, setIsEmailRegistration] = useState(false);
+  const [justVerified, setJustVerified] = useState(false);
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const confirmRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [finalUser, setFinalUser] = useState<any>(null);
   const [finalToken, setFinalToken] = useState<string>('');
@@ -473,6 +503,8 @@ const redirectUri = AuthSession.makeRedirectUri({
       if (res.data?.isNewUser && res.data?.googleUser) {
         // İlk defa Google ile giriyor: bilgileri otomatik doldur ve doğrudan Adım 1'e geçir
         setIsGoogleRegistration(true);
+        setIsEmailRegistration(false);
+        setJustVerified(false);
         setRegistrationToken(res.data.registrationToken || '');
         setName(res.data.googleUser.name || '');
         setEmail(res.data.googleUser.email || '');
@@ -547,6 +579,8 @@ const redirectUri = AuthSession.makeRedirectUri({
 
       if (res.data?.isNewUser) {
         setIsGoogleRegistration(true);
+        setIsEmailRegistration(false);
+        setJustVerified(false);
         setRegistrationToken(res.data.registrationToken || '');
         setName(res.data.appleUser?.name || '');
         setEmail(res.data.appleUser?.email || '');
@@ -657,22 +691,60 @@ const redirectUri = AuthSession.makeRedirectUri({
     }
   }, [step, finalToken, finalUser, t]);
 
+  const normalizedEmail = email.trim().toLowerCase();
+
+  // Sihirbazdan / doğrulamadan giriş ekranına güvenli dönüş (kayıt durumunu temizler)
+  const resetToAuth = (switchToLogin = false) => {
+    setIsGoogleRegistration(false);
+    setIsEmailRegistration(false);
+    setRegistrationToken('');
+    setJustVerified(false);
+    setFormError(null);
+    if (switchToLogin) {
+      setIsLogin(true);
+      setPassword('');
+      setPasswordConfirm('');
+    }
+    setStep('auth');
+  };
+
+  const switchMode = (login: boolean) => {
+    if (login === isLogin) return;
+    haptic.select();
+    setFormError(null);
+    setIsLogin(login);
+  };
+
   const handleInitialAuth = async () => {
-    if (!email.trim() || !password.trim()) {
-      Alert.alert(t('auth.missingInfoTitle'), t('auth.missingEmailPass'));
+    setFormError(null);
+    if (!normalizedEmail || !password) {
+      setFormError(t('auth.missingEmailPass'));
+      haptic.error();
+      return;
+    }
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      setFormError(t('authFlow.invalidEmail'));
+      haptic.error();
       return;
     }
 
     if (isLogin) {
       setLoading(true);
       try {
-        const res = await api.post('/api/auth/login', { email, password, language: currentLang });
+        const res = await api.post('/api/auth/login', { email: normalizedEmail, password, language: currentLang });
+        haptic.success();
         await setAuth(res.data.token, res.data.user);
       } catch (err: any) {
-        Alert.alert(
-          t('auth.loginFailedTitle'),
-          err?.response?.data?.error || t('auth.loginFailedDesc')
-        );
+        const data = err?.response?.data;
+        if (err?.response?.status === 403 && data?.code === 'EMAIL_NOT_VERIFIED') {
+          // Doğrulanmamış (eski) hesap: kod e-postaya gönderildi → doğrulama adımı
+          setVerifyPurpose('login');
+          setVerifyResendIn(Number(data.resendIn) || 60);
+          setStep('verify');
+        } else {
+          haptic.error();
+          setFormError(data?.error || err?.message || t('auth.loginFailedDesc'));
+        }
       } finally {
         setLoading(false);
       }
@@ -680,25 +752,112 @@ const redirectUri = AuthSession.makeRedirectUri({
     }
 
     if (!name.trim()) {
-      Alert.alert(t('auth.missingInfoTitle'), t('auth.missingNameDesc'));
+      setFormError(t('auth.missingNameDesc'));
+      haptic.error();
+      return;
+    }
+    if (!isPasswordValid(password)) {
+      setFormError(t('authFlow.weakPasswordDesc'));
+      haptic.error();
       return;
     }
     if (password !== passwordConfirm) {
-      Alert.alert(t('auth.passMismatchTitle'), t('auth.passMismatchDesc'));
-      return;
-    }
-    if (password.length < 6) {
-      Alert.alert(t('auth.securityWarnTitle'), t('auth.securityWarnDesc'));
+      setFormError(t('auth.passMismatchDesc'));
+      haptic.error();
       return;
     }
     if (!agreedTerms) {
-      Alert.alert(t('auth.consentRequiredTitle'), t('auth.consentRequiredDesc'));
+      setFormError(t('auth.consentRequiredDesc'));
+      haptic.error();
       return;
     }
 
-    setIsGoogleRegistration(false);
-    Haptics.selectionAsync();
-    setStep('goal');
+    // Aynı bilgilerle 60 sn içinde tekrar basılırsa yeni kod istemek yerine doğrulamaya dön
+    const fingerprint = `${normalizedEmail}|${name.trim()}|${password}`;
+    setLoading(true);
+    try {
+      const res = await api.post('/api/auth/register/start', {
+        name: name.trim(),
+        email: normalizedEmail,
+        password,
+        language: currentLang,
+      });
+      setPendingId(res.data.pendingId);
+      setPendingFingerprint(fingerprint);
+      setVerifyPurpose('register');
+      setVerifyResendIn(Number(res.data.resendIn) || 60);
+      haptic.success();
+      setStep('verify');
+    } catch (err: any) {
+      const data = err?.response?.data;
+      haptic.error();
+      if (data?.code === 'EMAIL_IN_USE') {
+        Alert.alert(t('authFlow.emailInUseTitle'), data.error, [
+          { text: t('common.cancel'), style: 'cancel' },
+          { text: t('authFlow.forgotLink'), onPress: () => setStep('forgot') },
+          { text: t('authFlow.goToLogin'), onPress: () => resetToAuth(true) },
+        ]);
+      } else if (data?.code === 'CODE_COOLDOWN' && pendingId && pendingFingerprint === fingerprint) {
+        setVerifyPurpose('register');
+        setVerifyResendIn(Number(data.retryAfter) || 60);
+        setStep('verify');
+      } else {
+        setFormError(data?.error || err?.message || t('authFlow.genericError'));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyCode = async (code: string) => {
+    try {
+      if (verifyPurpose === 'login') {
+        const res = await api.post('/api/auth/login/verify', { email: normalizedEmail, code, language: currentLang });
+        await setAuth(res.data.token, res.data.user);
+        return;
+      }
+      const res = await api.post('/api/auth/register/verify', {
+        email: normalizedEmail,
+        code,
+        pendingId,
+        language: currentLang,
+      });
+      if (res.data?.token && res.data?.user) {
+        // Bu e-postayla açılmış doğrulanmamış bir kayıt vardı → gerçek sahibi olarak devralındı
+        await setAuth(res.data.token, res.data.user);
+        return;
+      }
+      setRegistrationToken(res.data.registrationToken);
+      setIsEmailRegistration(true);
+      setIsGoogleRegistration(false);
+      setPendingId('');
+      setPendingFingerprint('');
+      setPassword('');
+      setPasswordConfirm('');
+      setJustVerified(true);
+      setStep('goal');
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (data?.code === 'EMAIL_IN_USE') {
+        Alert.alert(t('authFlow.emailInUseTitle'), data.error);
+        resetToAuth(true);
+        return;
+      }
+      return { error: data?.error || err?.message || t('authFlow.genericError') };
+    }
+  };
+
+  const handleResendCode = async () => {
+    try {
+      const res =
+        verifyPurpose === 'login'
+          ? await api.post('/api/auth/login/resend', { email: normalizedEmail, language: currentLang })
+          : await api.post('/api/auth/register/resend', { email: normalizedEmail, pendingId, language: currentLang });
+      return { resendIn: Number(res.data?.resendIn) || 60 };
+    } catch (err: any) {
+      const data = err?.response?.data;
+      return { error: data?.error || err?.message || t('authFlow.genericError'), resendIn: data?.retryAfter };
+    }
   };
 
   const handleMeasurementsSubmit = () => {
@@ -731,7 +890,8 @@ const redirectUri = AuthSession.makeRedirectUri({
       const payload = {
         name,
         email,
-        ...(isGoogleRegistration ? {} : { password }),
+        // Doğrulanmış e-posta kaydında şifre sunucuda bekleyen kayıttan alınır (istemci tekrar göndermez)
+        ...(isGoogleRegistration || isEmailRegistration ? {} : { password }),
         goal: selectedGoal,
         gender,
         age: calculatedAge || 24,
@@ -762,13 +922,22 @@ const redirectUri = AuthSession.makeRedirectUri({
 
       const res = await api.post(
         endpoint,
-        isGoogleRegistration ? { ...payload, registrationToken } : payload
+        isGoogleRegistration || isEmailRegistration ? { ...payload, registrationToken } : payload
       );
       setFinalToken(res.data.token);
       setFinalUser(res.data.user);
       setStep('processing');
     } catch (err: any) {
-      Alert.alert(t('auth.registerFailedTitle'), err?.response?.data?.error || err.message);
+      const data = err?.response?.data;
+      if (data?.code === 'REGISTRATION_TOKEN_INVALID' || data?.code === 'EMAIL_IN_USE') {
+        Alert.alert(
+          data?.code === 'EMAIL_IN_USE' ? t('authFlow.emailInUseTitle') : t('authFlow.sessionExpiredTitle'),
+          data?.error || t('authFlow.genericError')
+        );
+        resetToAuth(data?.code === 'EMAIL_IN_USE');
+      } else {
+        Alert.alert(t('auth.registerFailedTitle'), data?.error || err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -806,6 +975,8 @@ const redirectUri = AuthSession.makeRedirectUri({
   }
 
   return (
+    <View style={styles.root}>
+    <AuthBackground />
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -815,9 +986,21 @@ const redirectUri = AuthSession.makeRedirectUri({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          automaticallyAdjustKeyboardInsets={false}
         >
-          {/* Üst Sağ Dil Seçici */}
+          {/* Üst satır: marka + dil seçici (HomeScreen düzeni) */}
           <View style={styles.langRow}>
+            <View style={styles.brandRow}>
+              <View style={styles.brandRing}>
+                <Image
+                  source={require('../../assets/Diet-Co-Adaptive-icon.png')}
+                  style={styles.brandLogo}
+                  resizeMode="contain"
+                />
+              </View>
+              <Text style={styles.brandName}>DietCo</Text>
+            </View>
             <View style={styles.langSwitch}>
               {(
                 [
@@ -844,191 +1027,274 @@ const redirectUri = AuthSession.makeRedirectUri({
           </View>
 
           {step === 'auth' && (
-            <>
+            <FadeSlide key={isLogin ? 'login' : 'signup'}>
               <View style={styles.header}>
-                <View style={styles.iconCircle}>
-                  <Image
-                    source={require('../../assets/Diet-Co-Adaptive-icon.png')}
-                    style={styles.logoImage}
-                    resizeMode="contain"
-                  />
-                </View>
-                <Text style={styles.brandTitle}>DietCo</Text>
+                <Text style={styles.brandTitle}>
+                  {isLogin ? t('authFlow.welcomeTitleLogin') : t('authFlow.welcomeTitleSignup')}
+                </Text>
                 <Text style={styles.brandSubtitle}>
-                  {isLogin ? t('auth.brandSubLogin') : t('auth.brandSubSignup')}
+                  {isLogin ? t('authFlow.welcomeSubLogin') : t('authFlow.welcomeSubSignup')}
                 </Text>
               </View>
 
-              {/* Sign in with Apple (iOS) — App Store 4.8 */}
-              {Platform.OS === 'ios' && appleAvailable && (
-                <View style={{ marginBottom: 10, opacity: appleLoading ? 0.6 : 1 }} pointerEvents={appleLoading ? 'none' : 'auto'}>
-                  <AppleAuthentication.AppleAuthenticationButton
-                    buttonType={
-                      isLogin
-                        ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
-                        : AppleAuthentication.AppleAuthenticationButtonType.CONTINUE
-                    }
-                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-                    cornerRadius={14}
-                    style={styles.appleBtn}
-                    onPress={handleApplePress}
-                  />
-                </View>
-              )}
-
-              {/* Google ile Hızlı Giriş / Kayıt Butonu */}
-              <TouchableOpacity
-                style={[styles.googleBtn, (googleLoading || !request) && { opacity: 0.7 }]}
-                onPress={handleGooglePress}
-                disabled={googleLoading}
-                activeOpacity={0.85}
-              >
-                {googleLoading ? (
-                  <ActivityIndicator color="#111827" />
-                ) : (
-                  <>
-                    <View style={styles.googleIconBadge}>
-                      <Ionicons name="logo-google" size={18} color="#EA4335" />
-                    </View>
-                    <Text style={styles.googleBtnText}>{t('auth.googleBtn')}</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>{t('auth.orDivider')}</Text>
-                <View style={styles.dividerLine} />
-              </View>
-
+              {/* Kayıt Ol / Giriş Yap */}
               <View style={styles.tabContainer}>
                 <TouchableOpacity
                   style={[styles.tabBtn, !isLogin && styles.tabBtnActive]}
-                  onPress={() => setIsLogin(false)}
+                  onPress={() => switchMode(false)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: !isLogin }}
                 >
-                  <Text style={[styles.tabBtnText, !isLogin && styles.tabBtnTextActive]}>
-                    {t('auth.tabSignup')}
-                  </Text>
+                  <Text style={[styles.tabBtnText, !isLogin && styles.tabBtnTextActive]}>{t('auth.tabSignup')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.tabBtn, isLogin && styles.tabBtnActive]}
-                  onPress={() => setIsLogin(true)}
+                  onPress={() => switchMode(true)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isLogin }}
                 >
-                  <Text style={[styles.tabBtnText, isLogin && styles.tabBtnTextActive]}>
-                    {t('auth.tabLogin')}
-                  </Text>
+                  <Text style={[styles.tabBtnText, isLogin && styles.tabBtnTextActive]}>{t('auth.tabLogin')}</Text>
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.form}>
-                {!isLogin && (
-                  <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>{t('auth.fullNameLabel')}</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder={t('auth.fullNamePlaceholder')}
-                      placeholderTextColor="#9CA3AF"
-                      value={name}
-                      onChangeText={setName}
-                      autoCapitalize="words"
+              <AuthCard contentStyle={{ padding: 20 }}>
+                {/* Sign in with Apple (iOS) — App Store 4.8 */}
+                {Platform.OS === 'ios' && appleAvailable && (
+                  <View
+                    style={{ marginBottom: 10, opacity: appleLoading ? 0.6 : 1 }}
+                    pointerEvents={appleLoading ? 'none' : 'auto'}
+                  >
+                    <AppleAuthentication.AppleAuthenticationButton
+                      key={isLogin ? 'apple-signin' : 'apple-continue'}
+                      buttonType={
+                        isLogin
+                          ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
+                          : AppleAuthentication.AppleAuthenticationButtonType.CONTINUE
+                      }
+                      buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                      cornerRadius={16}
+                      style={styles.appleBtn}
+                      onPress={handleApplePress}
                     />
                   </View>
                 )}
 
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>{t('auth.emailLabel')}</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="name@gmail.com"
-                    placeholderTextColor="#9CA3AF"
-                    value={email}
-                    onChangeText={setEmail}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                  />
-                </View>
-
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>{t('auth.passwordLabel')}</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="••••••••"
-                    placeholderTextColor="#9CA3AF"
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry
-                  />
-                </View>
-
-                {!isLogin && (
-                  <>
-                    <View style={styles.inputGroup}>
-                      <Text style={styles.inputLabel}>{t('auth.passwordConfirmLabel')}</Text>
-                      <TextInput
-                        style={styles.input}
-                        placeholder="••••••••"
-                        placeholderTextColor="#9CA3AF"
-                        value={passwordConfirm}
-                        onChangeText={setPasswordConfirm}
-                        secureTextEntry
-                      />
-                    </View>
-
-                    <View style={styles.checkboxRow}>
-                      <TouchableOpacity
-                        style={[styles.checkbox, agreedTerms && styles.checkboxActive]}
-                        onPress={() => {
-                          try {
-                            Haptics.selectionAsync();
-                          } catch (_) {}
-                          setAgreedTerms(!agreedTerms);
-                        }}
-                        activeOpacity={0.8}
-                      >
-                        {agreedTerms && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
-                      </TouchableOpacity>
-
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.checkboxText}>
-                          <Text
-                            style={styles.legalLinkText}
-                            onPress={() => setLegalModal('terms')}
-                          >
-                            {t('auth.termsLink')}
-                          </Text>
-                          {t('auth.andText')}
-                          <Text
-                            style={styles.legalLinkText}
-                            onPress={() => setLegalModal('kvkk')}
-                          >
-                            {t('auth.kvkkLink')}
-                          </Text>
-                          {t('auth.termsSuffix')}
-                        </Text>
-                      </View>
-                    </View>
-                  </>
-                )}
-
+                {/* Google ile Giriş / Kayıt */}
                 <TouchableOpacity
-                  style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
-                  onPress={handleInitialAuth}
-                  disabled={loading}
+                  style={[styles.googleBtn, (googleLoading || !request) && { opacity: 0.7 }]}
+                  onPress={handleGooglePress}
+                  disabled={googleLoading}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
                 >
-                  {loading ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                  {googleLoading ? (
+                    <ActivityIndicator color={AC.textPrimary} />
                   ) : (
-                    <Text style={styles.submitBtnText}>
-                      {isLogin ? t('auth.loginBtn') : t('auth.continueCreateProfile')}
-                    </Text>
+                    <>
+                      <View style={styles.googleIconBadge}>
+                        <Ionicons name="logo-google" size={17} color="#EA4335" />
+                      </View>
+                      <Text style={styles.googleBtnText}>{t('auth.googleBtn')}</Text>
+                    </>
                   )}
                 </TouchableOpacity>
+
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>{t('auth.orDivider')}</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+
+                <View style={styles.form}>
+                  {!isLogin && (
+                    <AuthField
+                      label={t('auth.fullNameLabel')}
+                      icon="person-outline"
+                      placeholder={t('auth.fullNamePlaceholder')}
+                      value={name}
+                      onChangeText={(v) => {
+                        setName(v);
+                        setFormError(null);
+                      }}
+                      autoCapitalize="words"
+                      textContentType="name"
+                      autoComplete="name"
+                      returnKeyType="next"
+                      onSubmitEditing={() => emailRef.current?.focus()}
+                    />
+                  )}
+
+                  <AuthField
+                    ref={emailRef}
+                    label={t('auth.emailLabel')}
+                    icon="mail-outline"
+                    placeholder={t('authFlow.emailPlaceholder')}
+                    value={email}
+                    onChangeText={(v) => {
+                      setEmail(v);
+                      setFormError(null);
+                    }}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType={isLogin ? 'username' : 'emailAddress'}
+                    autoComplete="email"
+                    returnKeyType="next"
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                  />
+
+                  <AuthField
+                    ref={passwordRef}
+                    label={t('auth.passwordLabel')}
+                    icon="lock-closed-outline"
+                    secure
+                    showLabel={t('authFlow.showPassword')}
+                    hideLabel={t('authFlow.hidePassword')}
+                    placeholder={isLogin ? t('authFlow.passwordPlaceholder') : t('authFlow.newPasswordPlaceholder')}
+                    value={password}
+                    onChangeText={(v) => {
+                      setPassword(v);
+                      setFormError(null);
+                    }}
+                    autoCapitalize="none"
+                    textContentType={isLogin ? 'password' : 'newPassword'}
+                    autoComplete={isLogin ? 'current-password' : 'new-password'}
+                    returnKeyType={isLogin ? 'go' : 'next'}
+                    onSubmitEditing={() => (isLogin ? handleInitialAuth() : confirmRef.current?.focus())}
+                  />
+
+                  {isLogin ? (
+                    <TextLink
+                      title={t('authFlow.forgotLink')}
+                      onPress={() => {
+                        haptic.select();
+                        setFormError(null);
+                        setStep('forgot');
+                      }}
+                      style={{ alignItems: 'flex-end', paddingVertical: 2, marginTop: -6 }}
+                    />
+                  ) : (
+                    <>
+                      <PasswordStrength
+                        password={password}
+                        rule={t('authFlow.passwordRule')}
+                        labels={[t('authFlow.strengthWeak'), t('authFlow.strengthMedium'), t('authFlow.strengthStrong')]}
+                      />
+                      <AuthField
+                        ref={confirmRef}
+                        label={t('auth.passwordConfirmLabel')}
+                        icon="shield-checkmark-outline"
+                        secure
+                        showLabel={t('authFlow.showPassword')}
+                        hideLabel={t('authFlow.hidePassword')}
+                        placeholder={t('authFlow.confirmPlaceholder')}
+                        value={passwordConfirm}
+                        onChangeText={(v) => {
+                          setPasswordConfirm(v);
+                          setFormError(null);
+                        }}
+                        error={
+                          passwordConfirm.length > 0 && passwordConfirm !== password
+                            ? t('auth.passMismatchDesc')
+                            : null
+                        }
+                        autoCapitalize="none"
+                        textContentType="newPassword"
+                        autoComplete="new-password"
+                        returnKeyType="done"
+                      />
+
+                      <View style={styles.checkboxRow}>
+                        <TouchableOpacity
+                          style={[styles.checkbox, agreedTerms && styles.checkboxActive]}
+                          onPress={() => {
+                            haptic.select();
+                            setAgreedTerms(!agreedTerms);
+                            setFormError(null);
+                          }}
+                          activeOpacity={0.8}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: agreedTerms }}
+                        >
+                          {agreedTerms && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                        </TouchableOpacity>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.checkboxText}>
+                            <Text style={styles.legalLinkText} onPress={() => setLegalModal('terms')}>
+                              {t('auth.termsLink')}
+                            </Text>
+                            {t('auth.andText')}
+                            <Text style={styles.legalLinkText} onPress={() => setLegalModal('kvkk')}>
+                              {t('auth.kvkkLink')}
+                            </Text>
+                            {t('auth.termsSuffix')}
+                          </Text>
+                        </View>
+                      </View>
+                    </>
+                  )}
+
+                  {formError ? <Notice tone="error" text={formError} /> : null}
+
+                  <GradientButton
+                    title={isLogin ? t('auth.loginBtn') : t('authFlow.sendCodeBtn')}
+                    onPress={handleInitialAuth}
+                    loading={loading}
+                    icon={isLogin ? 'arrow-forward' : 'paper-plane-outline'}
+                  />
+                </View>
+              </AuthCard>
+
+              <View style={styles.secureRow}>
+                <Ionicons name="lock-closed" size={12} color={AC.textMeta} />
+                <Text style={styles.secureText}>{t('authFlow.secureNote')}</Text>
               </View>
-            </>
+            </FadeSlide>
+          )}
+
+          {step === 'verify' && (
+            <VerifyCodePanel
+              key={`verify-${verifyPurpose}-${normalizedEmail}`}
+              email={normalizedEmail}
+              icon={verifyPurpose === 'login' ? 'shield-checkmark-outline' : 'mail-unread-outline'}
+              title={verifyPurpose === 'login' ? t('authFlow.verifyLoginTitle') : t('authFlow.verifyTitle')}
+              subtitle={
+                verifyPurpose === 'login'
+                  ? t('authFlow.verifyLoginSub', { email: normalizedEmail })
+                  : t('authFlow.verifySub', { email: normalizedEmail })
+              }
+              initialResendIn={verifyResendIn}
+              onVerify={handleVerifyCode}
+              onResend={handleResendCode}
+              onBack={() => {
+                setFormError(null);
+                setStep('auth');
+              }}
+              backLabel={t('authFlow.changeEmail')}
+            />
+          )}
+
+          {step === 'forgot' && (
+            <ForgotPasswordFlow
+              initialEmail={email}
+              language={currentLang}
+              onBack={() => {
+                setIsLogin(true);
+                setStep('auth');
+              }}
+              onSignedIn={async (token, user) => {
+                await setAuth(token, user);
+              }}
+            />
           )}
 
           {step === 'goal' && (
-            <View>
+            <FadeSlide>
+              {justVerified ? (
+                <View style={{ marginBottom: 16 }}>
+                  <Notice tone="success" text={`${t('authFlow.verifiedTitle')} — ${t('authFlow.verifiedSub')}`} />
+                </View>
+              ) : null}
               <Text style={styles.stepBadge}>{t('auth.step1Badge')}</Text>
               <Text style={styles.wizardTitle}>{t('auth.step1Title')}</Text>
               <Text style={styles.wizardSub}>{t('auth.step1Sub')}</Text>
@@ -1067,11 +1333,7 @@ const redirectUri = AuthSession.makeRedirectUri({
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 28 }}>
                 <TouchableOpacity
                   style={styles.backBtn}
-                  onPress={() => {
-                    setIsGoogleRegistration(false);
-                    setRegistrationToken('');
-                    setStep('auth');
-                  }}
+                  onPress={() => resetToAuth(false)}
                 >
                   <Text style={styles.backBtnText}>{t('auth.backBtn')}</Text>
                 </TouchableOpacity>
@@ -1085,7 +1347,7 @@ const redirectUri = AuthSession.makeRedirectUri({
                   <Text style={styles.submitBtnText}>{t('auth.continueBtn')}</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </FadeSlide>
           )}
 
           {step === 'biometrics' && (
@@ -1786,18 +2048,41 @@ const redirectUri = AuthSession.makeRedirectUri({
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAF8' },
-  scrollContent: { paddingHorizontal: 24, paddingVertical: 20, justifyContent: 'center', flexGrow: 1 },
-  langRow: { alignItems: 'flex-end', marginBottom: 8 },
+  root: { flex: 1, backgroundColor: '#F6FAF8' },
+  container: { flex: 1, backgroundColor: 'transparent' },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 36, flexGrow: 1 },
+
+  /* Üst satır: marka + dil seçici (HomeScreen topRow ile aynı) */
+  langRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 22 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  brandRing: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5EAE8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    shadowColor: '#0B172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  brandLogo: { width: 36, height: 36 },
+  brandName: { fontSize: 18, fontWeight: '800', letterSpacing: -0.4, color: '#0B172A' },
   langSwitch: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: '#E5EAE8',
     borderRadius: 999,
     padding: 3,
     gap: 2,
@@ -1805,25 +2090,25 @@ const styles = StyleSheet.create({
   langChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
   },
   langChipActive: { backgroundColor: '#D1FAE5' },
-  langFlag: { fontSize: 12 },
-  langCode: { fontSize: 11.5, fontWeight: '700', color: '#6B7280' },
+  langFlag: { fontSize: 13 },
+  langCode: { fontSize: 12, fontWeight: '700', color: '#64748B', letterSpacing: 0.4 },
   langCodeActive: { color: '#047857' },
 
-  header: { alignItems: 'center', marginBottom: 20 },
+  header: { marginBottom: 18 },
   iconCircle: { width: 90, height: 90, borderRadius: 36, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center', marginBottom: 12, overflow: 'hidden' },
   logoImage: { width: 80, height: 80 },
-  brandTitle: { fontSize: 28, fontWeight: '900', color: '#111827' },
-  brandSubtitle: { fontSize: 13, color: '#6B7280', textAlign: 'center', marginTop: 6, lineHeight: 18, paddingHorizontal: 16 },
+  brandTitle: { fontSize: 28, fontWeight: '800', letterSpacing: -0.7, color: '#0B172A' },
+  brandSubtitle: { fontSize: 14.5, color: '#475569', marginTop: 6, lineHeight: 21, fontWeight: '500' },
 
   appleBtn: {
     width: '100%',
-    height: 50,
+    height: 52,
   },
   allergyHint: {
     fontSize: 11.5,
@@ -1837,78 +2122,128 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    borderRadius: 14,
-    paddingVertical: 13,
+    borderColor: '#E5EAE8',
+    borderRadius: 16,
+    minHeight: 52,
     gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
   },
   googleIconBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 10,
     backgroundColor: '#FEF2F2',
     alignItems: 'center',
     justifyContent: 'center',
   },
   googleBtnText: {
-    fontSize: 14.5,
-    fontWeight: '800',
-    color: '#111827',
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0B172A',
   },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginVertical: 16,
+    marginVertical: 18,
   },
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: '#E5EAE8',
   },
   dividerText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#9CA3AF',
+    color: '#94A3B8',
+    letterSpacing: 0.3,
   },
 
-  tabContainer: { flexDirection: 'row', backgroundColor: '#E5E7EB', borderRadius: 14, padding: 4, marginBottom: 18 },
-  tabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
-  tabBtnActive: { backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  tabBtnText: { fontSize: 13, fontWeight: '700', color: '#6B7280' },
-  tabBtnTextActive: { color: '#111827' },
-  form: { gap: 14 },
-  inputGroup: { gap: 6 },
-  inputLabel: { fontSize: 11, fontWeight: '700', color: '#6B7280', letterSpacing: 0.8 },
-  input: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 14, paddingHorizontal: 14, paddingVertical: Platform.OS === 'ios' ? 12 : 10, fontSize: 14, color: '#111827' },
-  checkboxRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 4 },
-  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: '#D1D5DB', alignItems: 'center', justifyContent: 'center', marginTop: 2 },
+  tabContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5EAE8',
+    borderRadius: 999,
+    padding: 4,
+    marginBottom: 16,
+  },
+  tabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 999 },
+  tabBtnActive: { backgroundColor: '#D1FAE5' },
+  tabBtnText: { fontSize: 13.5, fontWeight: '700', color: '#64748B' },
+  tabBtnTextActive: { color: '#047857', fontWeight: '800' },
+  form: { gap: 16 },
+  inputGroup: { gap: 7 },
+  inputLabel: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 0.9 },
+  input: {
+    backgroundColor: '#F8FBFA',
+    borderWidth: 1.5,
+    borderColor: '#E5EAE8',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 14 : 10,
+    fontSize: 15,
+    color: '#0B172A',
+    fontWeight: '500',
+  },
+  checkboxRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 2 },
+  checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 2, borderColor: '#CBD5E1', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   checkboxActive: { backgroundColor: '#059669', borderColor: '#059669' },
-  checkboxText: { fontSize: 12, color: '#4B5563', flex: 1, lineHeight: 18 },
-  legalLinkText: { fontWeight: '800', color: '#059669', textDecorationLine: 'underline' },
-  submitBtn: { backgroundColor: '#059669', borderRadius: 14, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
-  submitBtnDisabled: { backgroundColor: '#9CA3AF' },
-  submitBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  backBtn: { backgroundColor: '#E5E7EB', borderRadius: 14, paddingVertical: 14, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
-  backBtnText: { color: '#374151', fontSize: 14, fontWeight: '700' },
+  checkboxText: { fontSize: 12.5, color: '#475569', flex: 1, lineHeight: 19 },
+  legalLinkText: { fontWeight: '800', color: '#059669' },
+  submitBtn: {
+    backgroundColor: '#059669',
+    borderRadius: 18,
+    minHeight: 54,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 5,
+  },
+  submitBtnDisabled: { backgroundColor: '#94A3B8', shadowOpacity: 0 },
+  submitBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', letterSpacing: 0.2 },
+  backBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E5EAE8',
+    borderRadius: 18,
+    minHeight: 54,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backBtnText: { color: '#374151', fontSize: 14.5, fontWeight: '700' },
+  secureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 18 },
+  secureText: { fontSize: 12, color: '#64748B', fontWeight: '600' },
 
-  stepBadge: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 1, marginBottom: 4 },
-  wizardTitle: { fontSize: 24, fontWeight: '900', color: '#111827' },
-  wizardSub: { fontSize: 13, color: '#6B7280', marginTop: 4, lineHeight: 18 },
+  stepBadge: {
+    alignSelf: 'flex-start',
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#047857',
+    letterSpacing: 1,
+    marginBottom: 10,
+    backgroundColor: '#D1FAE5',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  wizardTitle: { fontSize: 25, fontWeight: '800', letterSpacing: -0.6, color: '#0B172A' },
+  wizardSub: { fontSize: 14, color: '#475569', marginTop: 6, lineHeight: 21, fontWeight: '500' },
   subSectionTitle: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 0.8, marginTop: 4 },
 
-  goalCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5E7EB', borderRadius: 18, padding: 16, gap: 14 },
-  goalCardActive: { borderColor: '#059669', backgroundColor: '#F0FDF4' },
-  goalIconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  goalCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5EAE8', shadowColor: '#0B172A', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.05, shadowRadius: 16, elevation: 2, borderRadius: 22, padding: 16, gap: 14 },
+  goalCardActive: { borderColor: '#34D399', backgroundColor: '#F0FDF7' },
+  goalIconBox: { width: 46, height: 46, borderRadius: 15, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
   goalIconBoxActive: { backgroundColor: '#059669' },
-  goalTitle: { fontSize: 15, fontWeight: '800', color: '#111827' },
-  goalTitleActive: { color: '#059669' },
-  goalDesc: { fontSize: 12, color: '#6B7280', marginTop: 2 },
+  goalTitle: { fontSize: 15.5, fontWeight: '800', color: '#0B172A' },
+  goalTitleActive: { color: '#047857' },
+  goalDesc: { fontSize: 12.5, color: '#64748B', marginTop: 2, lineHeight: 17 },
 
   genderCard: {
     flex: 1,
@@ -1916,14 +2251,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    borderRadius: 16,
+    borderColor: '#E5EAE8',
+    borderRadius: 20,
     padding: 12,
     gap: 10,
   },
   genderCardActive: {
-    borderColor: '#059669',
-    backgroundColor: '#F0FDF4',
+    borderColor: '#34D399',
+    backgroundColor: '#F0FDF7',
   },
   genderIconBox: {
     width: 38,
@@ -1957,13 +2292,13 @@ const styles = StyleSheet.create({
   skipBtnText: { fontSize: 13, fontWeight: '700', color: '#6B7280', textDecorationLine: 'underline' },
 
   frequencyRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
-  freqBtn: { width: 36, height: 40, borderRadius: 10, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5E7EB', alignItems: 'center', justifyContent: 'center' },
+  freqBtn: { width: 38, height: 42, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5EAE8', alignItems: 'center', justifyContent: 'center' },
   freqBtnActive: { borderColor: '#059669', backgroundColor: '#059669' },
   freqBtnText: { fontSize: 13, fontWeight: '800', color: '#4B5563' },
   freqBtnTextActive: { color: '#FFFFFF' },
 
-  activityCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5E7EB', borderRadius: 14, padding: 12 },
-  activityCardActive: { borderColor: '#059669', backgroundColor: '#F0FDF4' },
+  activityCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5EAE8', borderRadius: 18, padding: 13 },
+  activityCardActive: { borderColor: '#34D399', backgroundColor: '#F0FDF7' },
   activityCardTitle: { fontSize: 13, fontWeight: '700', color: '#111827' },
   activityCardTitleActive: { color: '#059669', fontWeight: '800' },
   activityCardDesc: { fontSize: 11, color: '#6B7280', marginTop: 1 },
