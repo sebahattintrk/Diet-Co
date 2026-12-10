@@ -1,6 +1,7 @@
 // frontend/src/api/client.ts
 import axios, { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import i18n from 'i18next';
 
 // Tek doğruluk kaynağı: token anahtarı userStore ile AYNI olmalı.
 // (Önceki sürümde client 'dietco_token', store 'fitintel_token' kullanıyordu →
@@ -43,6 +44,10 @@ api.interceptors.request.use(async (config) => {
   const token = await getApiToken();
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  // Sunucu yanıtları (hata mesajları, AI çıktıları) seçili uygulama dilinde gelsin
+  if (config.headers && !config.headers['Accept-Language']) {
+    config.headers['Accept-Language'] = String(i18n.language || 'tr').startsWith('en') ? 'en' : 'tr';
   }
   return config;
 });

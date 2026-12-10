@@ -213,9 +213,20 @@ export const useUserStore = create<UserState>((set, get) => ({
   },
 
   // Hata durumunda fırlatır; ekran kullanıcıya gösterir. Başarılıysa oturumu kapatır.
+  // Hesap silinince bu kullanıcıya ait cihazdaki önbellekler (sohbet geçmişi, plan/alışveriş
+  // listesi, dashboard önbelleği — sağlık verisi içerebilir) de silinir (App Store 5.1.1(v)).
   deleteAccount: async () => {
+    const uid = get().userId;
     if (get().token) {
       await api.delete('/api/auth/delete-account');
+    }
+    if (uid) {
+      try {
+        const keys = await AsyncStorage.getAllKeys();
+        const suffix = `_${uid}`;
+        const own = keys.filter((k) => k.endsWith(suffix) || k.includes(`${suffix}_`));
+        if (own.length) await AsyncStorage.multiRemove(own);
+      } catch {}
     }
     await get().logout();
   },

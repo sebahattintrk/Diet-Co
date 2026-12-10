@@ -35,6 +35,11 @@ const REVENUECAT_ANDROID_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY ||
 
 let configurePromise: Promise<boolean> | null = null;
 let identifiedUserId: string | null = null;
+// Devam eden logIn/logOut işlemi. Satın alma ve geri yükleme bunu BEKLER; aksi halde
+// girişten hemen sonra yapılan satın alma anonim RevenueCat kimliğine yazılabilir ve
+// backend (/api/subscription/sync) kullanıcıyı "free" görürdü.
+let identityOp: Promise<void> = Promise.resolve();
+let requestedUserId: string | null = null;
 
 export function configurePurchases(): Promise<boolean> {
   if (configurePromise) return configurePromise;
@@ -53,29 +58,47 @@ export function configurePurchases(): Promise<boolean> {
   return configurePromise;
 }
 
-export async function identifyPurchasesUser(userId: number | string | null | undefined): Promise<void> {
-  if (!userId) return;
-  const ok = await configurePurchases();
-  if (!ok) return;
+export function identifyPurchasesUser(userId: number | string | null | undefined): Promise<void> {
+  if (!userId) return identityOp;
   const id = String(userId);
-  if (identifiedUserId === id) return;
-  try {
-    await Purchases.logIn(id);
-    identifiedUserId = id;
-  } catch (err) {
-    console.log('RevenueCat logIn hatası:', err);
-  }
+  requestedUserId = id;
+  identityOp = identityOp.then(async () => {
+    const ok = await configurePurchases();
+    if (!ok) return;
+    try {
+      if (identifiedUserId === id && (await Purchases.getAppUserID()) === id) return;
+      await Purchases.logIn(id);
+      identifiedUserId = id;
+    } catch (err) {
+      console.log('RevenueCat logIn hatası:', err);
+    }
+  });
+  return identityOp;
 }
 
-export async function logoutPurchasesUser(): Promise<void> {
-  identifiedUserId = null;
-  const ok = await configurePurchases();
-  if (!ok) return;
-  try {
-    const anonymous = await Purchases.isAnonymous();
-    if (!anonymous) await Purchases.logOut();
-  } catch (_) {
-    // Zaten anonimse RevenueCat hata fırlatır; yok sayılır
+export function logoutPurchasesUser(): Promise<void> {
+  requestedUserId = null;
+  identityOp = identityOp.then(async () => {
+    identifiedUserId = null;
+    const ok = await configurePurchases();
+    if (!ok) return;
+    try {
+      const anonymous = await Purchases.isAnonymous();
+      if (!anonymous) await Purchases.logOut();
+    } catch (_) {
+      // Zaten anonimse RevenueCat hata fırlatır; yok sayılır
+    }
+  });
+  return identityOp;
+}
+
+// Satın alma / geri yükleme öncesi: RevenueCat kimliği oturumdaki kullanıcıyla eşleşmeli.
+async function ensureIdentified(): Promise<void> {
+  await identityOp;
+  // logIn ağ hatasıyla başarısız olduysa bir kez daha dene
+  if (!identifiedUserId && requestedUserId) await identifyPurchasesUser(requestedUserId);
+  if (!identifiedUserId || identifiedUserId !== requestedUserId) {
+    throw new Error('Mağaza hesabı oturumla eşleştirilemedi. Lütfen uygulamayı kapatıp açarak tekrar dene.');
   }
 }
 
@@ -149,6 +172,7 @@ export async function syncSubscriptionWithBackend(): Promise<SyncResult> {
 export async function purchaseTier(tier: PaidTier, pkg?: PurchasesPackage | null) {
   const ok = await configurePurchases();
   if (!ok) throw new Error('Mağaza bağlantısı başlatılamadı.');
+  await ensureIdentified();
   const target = pkg || (await loadTierPackages())[tier];
   if (!target) {
     throw new Error('Abonelik paketi şu an yüklenemedi. Lütfen birazdan tekrar dene.');
@@ -163,6 +187,7 @@ export async function purchaseTier(tier: PaidTier, pkg?: PurchasesPackage | null
 export async function restorePurchases() {
   const ok = await configurePurchases();
   if (!ok) throw new Error('Mağaza bağlantısı başlatılamadı.');
+  await ensureIdentified();
   const customerInfo = await Purchases.restorePurchases();
   return { customerInfo, storeTier: resolveTierFromCustomerInfo(customerInfo) };
 }

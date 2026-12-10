@@ -195,6 +195,8 @@ interface MacroSummaryData {
 
 type ExtendedChatMessage = ChatMessage & {
   macroSummary?: MacroSummaryData | null;
+  // Sunucu yanıt veremedi ve hakkı iade etti → bu mesaj 10 tur sınırına sayılmaz
+  failed?: boolean;
 };
 
 interface ChatSession {
@@ -501,7 +503,7 @@ export function ChatScreen() {
 
   const messages = currentSession ? currentSession.messages : [];
   const userTurnCount = useMemo(
-    () => messages.filter((m) => m.role === 'user').length,
+    () => messages.filter((m: ExtendedChatMessage) => m.role === 'user' && !m.failed).length,
     [messages]
   );
 
@@ -753,9 +755,10 @@ export function ChatScreen() {
       }
 
       // AI yanıt veremedi → sunucu hakkı iade etti; kullanıcıya bildir
+      const failedMessages: ExtendedChatMessage[] = [...currentMsgs, { ...userMsg, failed: true }];
       if (errCode === 'AI_UNAVAILABLE' || errCode === 'QUOTA_SERVICE_UNAVAILABLE' || status === 503) {
         const withNotice: ExtendedChatMessage[] = [
-          ...newMessages,
+          ...failedMessages,
           { role: 'assistant', content: errMsg || t('chat.networkErrorReply', { name: firstName }) },
         ];
         saveSessionsToStorage(
@@ -769,7 +772,7 @@ export function ChatScreen() {
 
       const errorReply = t('chat.networkErrorReply', { name: firstName });
       const withError: ExtendedChatMessage[] = [
-        ...newMessages,
+        ...failedMessages,
         { role: 'assistant', content: errorReply },
       ];
       saveSessionsToStorage(
