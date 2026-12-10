@@ -8,6 +8,8 @@ const {
   signSessionToken,
   signRegistrationToken,
   verifyRegistrationToken,
+  signResetToken,
+  verifyResetToken,
   requireAuth,
   bindUserScope,
   publicUser,
@@ -24,11 +26,139 @@ const {
 const { effectiveTier, isRevenueCatConfigured } = require('../services/subscription');
 const { handleSync } = require('./subscription');
 const { getActiveDateString } = require('../utils/time');
+const codes = require('../services/emailCodes');
+const { sendCodeEmail } = require('../services/mailer');
 
 const router = express.Router();
 
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, keyPrefix: 'auth' });
+// Kod GÖNDEREN uçlar (kayıt başlat, yeniden gönder, şifremi unuttum): IP başına 15 dk'da 10
+const codeSendLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, keyPrefix: 'code_send' });
+// Kod DOĞRULAYAN uçlar: IP başına 15 dk'da 30 (ayrıca kod başına 5 yanlış deneme sınırı)
+const codeVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, keyPrefix: 'code_verify' });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_REG_TTL = `${codes.VERIFIED_WINDOW_MIN}m`;
+
+function sessionFor(user) {
+  return signSessionToken(user.id, user.session_version);
+}
+
+function isVerified(user) {
+  return Boolean(user && user.email_verified_at);
+}
+
+function langOf(req) {
+  return isEn(req) ? 'en' : 'tr';
+}
+
+// Yeni şifre kuralı: 8–128 karakter, en az bir harf ve bir rakam
+function validatePassword(pw, en) {
+  const p = String(pw || '');
+  if (p.length < 8) return en ? 'Password must be at least 8 characters.' : 'Şifre en az 8 karakter olmalıdır.';
+  if (p.length > 128) return en ? 'Password is too long.' : 'Şifre çok uzun.';
+  if (!/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(p) || !/\d/.test(p)) {
+    return en ? 'Password must contain at least one letter and one number.' : 'Şifre en az bir harf ve bir rakam içermelidir.';
+  }
+  return null;
+}
+
+function codeErrorResponse(res, result, en) {
+  const map = {
+    invalid: {
+      code: 'INVALID_CODE',
+      tr: result.attemptsLeft ? `Kod hatalı. ${result.attemptsLeft} deneme hakkın kaldı.` : 'Kod hatalı.',
+      en: result.attemptsLeft ? `Incorrect code. ${result.attemptsLeft} attempt(s) left.` : 'Incorrect code.',
+    },
+    too_many_attempts: {
+      code: 'TOO_MANY_ATTEMPTS',
+      tr: 'Çok fazla hatalı deneme yapıldı. Lütfen yeni kod iste.',
+      en: 'Too many incorrect attempts. Please request a new code.',
+    },
+    expired: { code: 'CODE_EXPIRED', tr: 'Kodun süresi doldu. Lütfen yeni kod iste.', en: 'This code has expired. Please request a new one.' },
+    not_found: { code: 'CODE_NOT_FOUND', tr: 'Geçerli bir kod bulunamadı. Lütfen yeni kod iste.', en: 'No valid code found. Please request a new one.' },
+    session_mismatch: {
+      code: 'REGISTRATION_RESTARTED',
+      tr: 'Bu e-posta için yeni bir kayıt isteği başlatıldı. Lütfen kayıt işlemini yeniden başlat.',
+      en: 'A newer sign-up was started for this e-mail. Please start the sign-up again.',
+    },
+  };
+  const m = map[result.reason] || map.not_found;
+  return res.status(400).json({ error: en ? m.en : m.tr, code: m.code, attemptsLeft: result.attemptsLeft });
+}
+
+function cooldownResponse(res, issued, en) {
+  const wait = issued.retryAfter;
+  const msg =
+    issued.reason === 'hourly_limit'
+      ? en ? 'Too many codes requested. Please try again later.' : 'Çok fazla kod istendi. Lütfen daha sonra tekrar dene.'
+      : en ? `Please wait ${wait} seconds before requesting a new code.` : `Yeni kod istemeden önce ${wait} saniye beklemelisin.`;
+  return res.status(429).json({ error: msg, code: 'CODE_COOLDOWN', retryAfter: wait });
+}
+
+// Kod üretir + e-postayla gönderir. Gönderim başarısızsa bekleme süresini geri alır.
+async function issueAndSend({ email, purpose, payload, language }) {
+  const issued = await codes.issueCode({ email, purpose, payload });
+  if (!issued.ok) return issued;
+  try {
+    await sendCodeEmail({ to: email, purpose, code: issued.code, language, minutes: codes.CODE_TTL_MIN });
+  } catch (err) {
+    console.error(`E-posta gönderilemedi (${purpose}):`, err?.message || err);
+    await codes.releaseCooldown(issued.rowId).catch(() => {});
+    return { ok: false, reason: 'mail_failed' };
+  }
+  return { ok: true };
+}
+
+function mailFailedResponse(res, en) {
+  return res.status(503).json({
+    error: en
+      ? "We couldn't send the e-mail right now. Please try again in a moment."
+      : 'E-posta şu anda gönderilemedi. Lütfen biraz sonra tekrar dene.',
+    code: 'MAIL_SEND_FAILED',
+  });
+}
+
+// E-posta sahipliği kanıtlandı (OTP / Google / Apple) ve bu e-postayla DOĞRULANMAMIŞ bir kayıt var:
+// bu kayıt başkası tarafından (sahte) açılmış olabilir. Gerçek sahip devralır:
+//  - eski şifre geçersiz olur (yerine yeni şifre ya da şifresiz sosyal giriş),
+//  - session_version artar → sahte kaydı açanın tüm oturumları anında düşer.
+async function claimUnverifiedAccount(user, { passwordHash = null, provider, googleSub = null, appleSub = null, appleRefreshToken = null }) {
+  const r = await db.query(
+    `UPDATE users SET
+       email_verified_at = NOW(),
+       session_version = COALESCE(session_version, 0) + 1,
+       password_hash = $1,
+       password_changed_at = CASE WHEN $1::text IS NULL THEN password_changed_at ELSE NOW() END,
+       auth_provider = $2,
+       google_sub = COALESCE($3, google_sub),
+       apple_sub = COALESCE($4, apple_sub),
+       apple_refresh_token = COALESCE($5, apple_refresh_token),
+       updated_at = NOW()
+     WHERE id = $6 AND email_verified_at IS NULL
+     RETURNING *`,
+    [passwordHash, provider, googleSub, appleSub, appleRefreshToken, user.id]
+  );
+  if (r.rows[0]) {
+    console.log(`🔐 Doğrulanmamış hesap gerçek e-posta sahibince devralındı (user ${user.id}, ${provider}).`);
+    await codes.invalidateAllForEmail(user.email).catch(() => {});
+    return r.rows[0];
+  }
+  // Bu arada doğrulanmışsa güncel kaydı döndür
+  return (await db.query('SELECT * FROM users WHERE id = $1', [user.id])).rows[0];
+}
+
+// Sosyal sağlayıcı e-postayı doğruladığında: doğrulanmamış kayıt → devral; doğrulanmış → bağla.
+async function linkSocialToEmailAccount(user, { provider, googleSub = null, appleSub = null, appleRefreshToken = null }) {
+  if (!isVerified(user)) {
+    return claimUnverifiedAccount(user, { provider, googleSub, appleSub, appleRefreshToken });
+  }
+  const r = await db.query(
+    `UPDATE users SET google_sub = COALESCE(google_sub, $1), apple_sub = COALESCE(apple_sub, $2), updated_at = NOW()
+      WHERE id = $3 RETURNING *`,
+    [googleSub, appleSub, user.id]
+  );
+  return r.rows[0] || user;
+}
 
 function isEn(req) {
   return String(req.body?.language || req.headers['accept-language'] || 'tr').toLowerCase().startsWith('en');
@@ -49,7 +179,7 @@ function num(v) {
 // ---------------------------------------------------------------------------
 // Profil + ilk plan oluşturma
 // ---------------------------------------------------------------------------
-async function createProfileAndInitialPlan(data, { passwordHash = null, provider = 'email', googleSub = null, appleSub = null, appleRefreshToken = null, email }) {
+async function createProfileAndInitialPlan(data, { passwordHash = null, provider = 'email', googleSub = null, appleSub = null, appleRefreshToken = null, email, emailVerified = false }) {
   const {
     name,
     goal,
@@ -121,7 +251,8 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
        waist_cm, starting_waist_cm, arm_cm, shoulder_cm, right_leg_cm, left_leg_cm, chest_cm, hip_cm,
        workout_days_per_week, workout_hours_per_day, occupation, work_activity_level,
        health_conditions, allergies, disliked_foods, budget,
-       bmr, tdee, calorie_target, protein_target, carbs_target, fats_target
+       bmr, tdee, calorie_target, protein_target, carbs_target, fats_target,
+       email_verified_at, password_changed_at
      ) VALUES (
        $1, $2, $3, $4, $5, $6, $7,
        FALSE, 'free', $8,
@@ -129,7 +260,9 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
        $15, $15, $16, $17, $18, $19, $20, $21,
        $22, $23, $24, $25,
        $26, $27, $28, $29,
-       $30, $31, $32, $33, $34, $35
+       $30, $31, $32, $33, $34, $35,
+       CASE WHEN $36::boolean THEN NOW() ELSE NULL END,
+       CASE WHEN $3::text IS NULL THEN NULL ELSE NOW() END
      ) RETURNING *`,
     [
       String(name).trim().slice(0, 80),
@@ -167,6 +300,7 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
       protein,
       carbs,
       fats,
+      Boolean(emailVerified),
     ]
   );
   const user = insert.rows[0];
@@ -185,7 +319,7 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
     console.warn('İlk plan oluşturma uyarısı:', planErr.message);
   }
 
-  return { token: signSessionToken(user.id), user: withTier(user) };
+  return { token: sessionFor(user), user: withTier(user) };
 }
 
 function validateProfilePayload(body, en) {
@@ -231,12 +365,13 @@ router.post('/google', authLimiter, async (req, res) => {
         });
       }
       if (user && !user.google_sub) {
-        await db.query('UPDATE users SET google_sub = $1, updated_at = NOW() WHERE id = $2', [g.sub, user.id]);
+        // Google e-postayı doğruladı: doğrulanmamış (olası sahte) kayıt devralınır, doğrulanmış kayda bağlanır
+        user = await linkSocialToEmailAccount(user, { provider: 'google', googleSub: g.sub });
       }
     }
 
     if (user) {
-      return res.json({ success: true, isNewUser: false, token: signSessionToken(user.id), user: withTier(user) });
+      return res.json({ success: true, isNewUser: false, token: sessionFor(user), user: withTier(user) });
     }
 
     return res.json({
@@ -278,7 +413,7 @@ router.post('/apple', authLimiter, async (req, res) => {
         });
       }
       if (user && !user.apple_sub) {
-        await db.query('UPDATE users SET apple_sub = $1, updated_at = NOW() WHERE id = $2', [a.sub, user.id]);
+        user = await linkSocialToEmailAccount(user, { provider: 'apple', appleSub: a.sub, appleRefreshToken: refreshToken });
       }
     }
 
@@ -286,7 +421,7 @@ router.post('/apple', authLimiter, async (req, res) => {
       if (refreshToken) {
         await db.query('UPDATE users SET apple_refresh_token = $1 WHERE id = $2', [refreshToken, user.id]);
       }
-      return res.json({ success: true, isNewUser: false, token: signSessionToken(user.id), user: withTier(user) });
+      return res.json({ success: true, isNewUser: false, token: sessionFor(user), user: withTier(user) });
     }
 
     const name =
@@ -321,6 +456,7 @@ async function completeSocialRegistration(req, res) {
   let identity;
   try {
     identity = verifyRegistrationToken(req.body?.registrationToken);
+    if (identity.provider !== 'google' && identity.provider !== 'apple') throw new Error('wrong_provider');
   } catch (_) {
     return res.status(401).json({
       error: en
@@ -346,13 +482,21 @@ async function completeSocialRegistration(req, res) {
       });
     }
     if (existing) {
-      if (!existing[subCol]) await db.query(`UPDATE users SET ${subCol} = $1 WHERE id = $2`, [identity.sub, existing.id]);
-      return res.json({ success: true, token: signSessionToken(existing.id), user: withTier(existing) });
+      if (!existing[subCol]) {
+        existing = await linkSocialToEmailAccount(existing, {
+          provider: identity.provider,
+          googleSub: identity.provider === 'google' ? identity.sub : null,
+          appleSub: identity.provider === 'apple' ? identity.sub : null,
+          appleRefreshToken: identity.appleRefreshToken || null,
+        });
+      }
+      return res.json({ success: true, token: sessionFor(existing), user: withTier(existing) });
     }
 
     const { token, user } = await createProfileAndInitialPlan(req.body, {
       provider: identity.provider,
       email: identity.email,
+      emailVerified: Boolean(identity.email),
       googleSub: identity.provider === 'google' ? identity.sub : null,
       appleSub: identity.provider === 'apple' ? identity.sub : null,
       appleRefreshToken: identity.appleRefreshToken || null,
@@ -367,16 +511,195 @@ router.post('/complete-social-registration', authLimiter, completeSocialRegistra
 router.post('/complete-google-registration', authLimiter, completeSocialRegistration);
 
 // ---------------------------------------------------------------------------
-// POST /api/auth/complete-registration  (e-posta + şifre)
+// E-POSTA DOĞRULAMALI KAYIT
+//   1) POST /register/start    { name, email, password, language }  → kod e-postaya gider, { pendingId }
+//   2) POST /register/verify   { email, code, pendingId }            → { registrationToken } (profil sihirbazı)
+//                                                                      ya da doğrulanmamış eski kayıt devralındıysa { token, user }
+//      POST /register/resend   { email, pendingId }                  → yeni kod (60 sn bekleme)
+//   3) POST /complete-registration { registrationToken, ...profil }  → { token, user } (otomatik oturum)
+// Doğrulanana kadar users tablosuna HİÇBİR kayıt yazılmaz → doğrulanmamış biri e-postayı kilitleyemez.
+// ---------------------------------------------------------------------------
+router.post('/register/start', codeSendLimiter, async (req, res) => {
+  const en = isEn(req);
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  const email = codes.normalizeEmail(req.body?.email);
+  const password = String(req.body?.password || '');
+
+  if (!name) return res.status(400).json({ error: en ? 'Name is required.' : 'Ad Soyad zorunludur.' });
+  if (!EMAIL_RE.test(email) || email.length > 200) {
+    return res.status(400).json({ error: en ? 'Please enter a valid e-mail.' : 'Lütfen geçerli bir e-posta adresi girin.' });
+  }
+  const pwErr = validatePassword(password, en);
+  if (pwErr) return res.status(400).json({ error: pwErr, code: 'WEAK_PASSWORD' });
+
+  try {
+    const existing = await findUserByEmail(email);
+    if (existing && isVerified(existing)) {
+      const social = !existing.password_hash && (existing.google_sub || existing.apple_sub);
+      return res.status(409).json({
+        error: social
+          ? en
+            ? 'This e-mail is registered with Google/Apple. Please use that sign-in option.'
+            : 'Bu e-posta Google/Apple ile kayıtlı. Lütfen o giriş seçeneğini kullan.'
+          : en
+            ? 'This e-mail is already registered. Sign in or reset your password.'
+            : 'Bu e-posta zaten kayıtlı. Giriş yap ya da şifreni sıfırla.',
+        code: 'EMAIL_IN_USE',
+      });
+    }
+    // existing && !verified → doğrulanmamış (olası sahte) kayıt: kodu doğrulayan gerçek sahip devralacak.
+
+    const pendingId = codes.newClientSecret();
+    const payload = {
+      client_hash: codes.hashClientSecret(pendingId),
+      name,
+      password_hash: await bcrypt.hash(password, 10),
+      language: langOf(req),
+    };
+    const sent = await issueAndSend({ email, purpose: 'register', payload, language: langOf(req) });
+    if (!sent.ok) {
+      if (sent.reason === 'mail_failed') return mailFailedResponse(res, en);
+      return cooldownResponse(res, sent, en);
+    }
+    return res.json({
+      success: true,
+      email,
+      pendingId,
+      expiresIn: codes.CODE_TTL_MIN * 60,
+      resendIn: codes.RESEND_COOLDOWN_SEC,
+    });
+  } catch (err) {
+    console.error('Kayıt başlatma hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Could not start sign-up. Please try again.' : 'Kayıt başlatılamadı. Lütfen tekrar dene.' });
+  }
+});
+
+router.post('/register/resend', codeSendLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = codes.normalizeEmail(req.body?.email);
+  try {
+    const row = await codes.getPendingRow({ email, purpose: 'register' });
+    if (!row || !row.payload || !codes.clientMatches(row, req.body?.pendingId)) {
+      return res.status(400).json({
+        error: en ? 'Sign-up session not found. Please start again.' : 'Kayıt oturumu bulunamadı. Lütfen baştan başla.',
+        code: 'REGISTRATION_RESTARTED',
+      });
+    }
+    const sent = await issueAndSend({ email, purpose: 'register', payload: row.payload, language: row.payload.language || langOf(req) });
+    if (!sent.ok) {
+      if (sent.reason === 'mail_failed') return mailFailedResponse(res, en);
+      return cooldownResponse(res, sent, en);
+    }
+    return res.json({ success: true, resendIn: codes.RESEND_COOLDOWN_SEC, expiresIn: codes.CODE_TTL_MIN * 60 });
+  } catch (err) {
+    console.error('Kod yeniden gönderme hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Could not send the code.' : 'Kod gönderilemedi.' });
+  }
+});
+
+router.post('/register/verify', codeVerifyLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = codes.normalizeEmail(req.body?.email);
+  try {
+    const result = await codes.verifyCode({ email, purpose: 'register', code: req.body?.code, clientSecret: req.body?.pendingId });
+    if (!result.ok) return codeErrorResponse(res, result, en);
+    const row = result.row;
+
+    const existing = await findUserByEmail(email);
+    if (existing && isVerified(existing)) {
+      await codes.consumeRow(row.id);
+      return res.status(409).json({
+        error: en ? 'This e-mail is already registered. Please sign in.' : 'Bu e-posta zaten kayıtlı. Lütfen giriş yap.',
+        code: 'EMAIL_IN_USE',
+      });
+    }
+    if (existing) {
+      // Doğrulanmamış eski kayıt: gerçek sahip yeni şifresiyle devralır, eski oturumlar düşer
+      const user = await claimUnverifiedAccount(existing, { passwordHash: row.payload?.password_hash, provider: 'email' });
+      await codes.consumeRow(row.id);
+      return res.json({ success: true, verified: true, claimed: true, token: sessionFor(user), user: withTier(user) });
+    }
+
+    return res.json({
+      success: true,
+      verified: true,
+      email,
+      name: row.payload?.name || '',
+      registrationToken: signRegistrationToken({ provider: 'email', email, name: row.payload?.name, codeId: row.id }, EMAIL_REG_TTL),
+    });
+  } catch (err) {
+    console.error('Kayıt doğrulama hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Verification failed. Please try again.' : 'Doğrulama yapılamadı. Lütfen tekrar dene.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/auth/complete-registration  (e-posta + şifre, profil sihirbazı sonrası)
+// Yeni istemci: registrationToken (doğrulanmış e-posta) zorunlu, şifre sunucudaki bekleyen kayıttan alınır.
+// Eski istemci (registrationToken yok): hesap DOĞRULANMAMIŞ açılır; ilk girişte kodla doğrulanır,
+// gerçek e-posta sahibi kod/Google/Apple ile her zaman devralabilir.
 // ---------------------------------------------------------------------------
 router.post('/complete-registration', authLimiter, async (req, res) => {
   const en = isEn(req);
-  const email = String(req.body?.email || '').toLowerCase().trim();
-  const password = String(req.body?.password || '');
+  const validation = validateProfilePayload(req.body, en);
 
+  if (req.body?.registrationToken) {
+    let identity;
+    try {
+      identity = verifyRegistrationToken(req.body.registrationToken);
+      if (identity.provider !== 'email' || !identity.email || !identity.cid) throw new Error('wrong_provider');
+    } catch (_) {
+      return res.status(401).json({
+        error: en
+          ? 'Your verification expired. Please sign up again.'
+          : 'Doğrulama süren doldu. Lütfen kayıt işlemini yeniden başlat.',
+        code: 'REGISTRATION_TOKEN_INVALID',
+      });
+    }
+    if (validation) return res.status(400).json({ error: validation });
+
+    try {
+      const row = await codes.getVerifiedRow({ id: identity.cid, email: identity.email, purpose: 'register' });
+      if (!row || !row.payload?.password_hash) {
+        return res.status(401).json({
+          error: en ? 'Your verification expired. Please sign up again.' : 'Doğrulama süren doldu. Lütfen kayıt işlemini yeniden başlat.',
+          code: 'REGISTRATION_TOKEN_INVALID',
+        });
+      }
+      const existing = await findUserByEmail(identity.email);
+      if (existing && isVerified(existing)) {
+        await codes.consumeRow(row.id);
+        return res.status(409).json({
+          error: en ? 'This e-mail is already registered. Please sign in.' : 'Bu e-posta zaten kayıtlı. Lütfen giriş yap.',
+          code: 'EMAIL_IN_USE',
+        });
+      }
+      if (existing) {
+        const user = await claimUnverifiedAccount(existing, { passwordHash: row.payload.password_hash, provider: 'email' });
+        await codes.consumeRow(row.id);
+        return res.json({ success: true, claimed: true, token: sessionFor(user), user: withTier(user) });
+      }
+
+      const { token, user } = await createProfileAndInitialPlan(
+        { ...req.body, name: req.body.name || row.payload.name },
+        { passwordHash: row.payload.password_hash, provider: 'email', email: identity.email, emailVerified: true }
+      );
+      await codes.consumeRow(row.id);
+      return res.status(201).json({ success: true, token, user });
+    } catch (err) {
+      console.error('Kayıt Tamamlama Hatası:', err.message);
+      if (err.code === '23505') {
+        return res.status(409).json({ error: en ? 'This e-mail is already registered.' : 'Bu e-posta adresi zaten kullanımda.', code: 'EMAIL_IN_USE' });
+      }
+      return res.status(500).json({ error: en ? 'Registration failed.' : 'Kayıt tamamlanamadı.' });
+    }
+  }
+
+  // --- Eski istemci yolu (geriye dönük uyumluluk) ---
+  const email = codes.normalizeEmail(req.body?.email);
+  const password = String(req.body?.password || '');
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: en ? 'Please enter a valid e-mail.' : 'Lütfen geçerli bir e-posta adresi girin.' });
   if (password.length < 6) return res.status(400).json({ error: en ? 'Password must be at least 6 characters.' : 'Şifre en az 6 karakter olmalıdır.' });
-  const validation = validateProfilePayload(req.body, en);
   if (validation) return res.status(400).json({ error: validation });
 
   try {
@@ -384,7 +707,7 @@ router.post('/complete-registration', authLimiter, async (req, res) => {
       return res.status(400).json({ error: en ? 'This e-mail is already registered.' : 'Bu e-posta adresi zaten kullanımda.' });
     }
     const hash = await bcrypt.hash(password, 10);
-    const { token, user } = await createProfileAndInitialPlan(req.body, { passwordHash: hash, provider: 'email', email });
+    const { token, user } = await createProfileAndInitialPlan(req.body, { passwordHash: hash, provider: 'email', email, emailVerified: false });
     return res.status(201).json({ success: true, token, user });
   } catch (err) {
     console.error('Kayıt Tamamlama Hatası:', err.message);
@@ -392,6 +715,154 @@ router.post('/complete-registration', authLimiter, async (req, res) => {
       return res.status(400).json({ error: en ? 'This e-mail is already registered.' : 'Bu e-posta adresi zaten kullanımda.' });
     }
     return res.status(500).json({ error: en ? 'Registration failed.' : 'Kayıt tamamlanamadı.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Doğrulanmamış (eski) hesapla giriş: /login 403 EMAIL_NOT_VERIFIED döndürüp kod gönderir.
+//   POST /login/verify  { email, code }  → { token, user }
+//   POST /login/resend  { email }        → yeni kod (yalnızca bekleyen bir giriş doğrulaması varsa)
+// ---------------------------------------------------------------------------
+router.post('/login/verify', codeVerifyLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = codes.normalizeEmail(req.body?.email);
+  try {
+    const result = await codes.verifyCode({ email, purpose: 'login', code: req.body?.code });
+    if (!result.ok) return codeErrorResponse(res, result, en);
+    const user = await findUserByEmail(email);
+    await codes.consumeRow(result.row.id);
+    if (!user) return codeErrorResponse(res, { reason: 'not_found' }, en);
+    const r = await db.query(
+      'UPDATE users SET email_verified_at = COALESCE(email_verified_at, NOW()), updated_at = NOW() WHERE id = $1 RETURNING *',
+      [user.id]
+    );
+    return res.json({ success: true, token: sessionFor(r.rows[0]), user: withTier(r.rows[0]) });
+  } catch (err) {
+    console.error('Giriş doğrulama hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Verification failed. Please try again.' : 'Doğrulama yapılamadı. Lütfen tekrar dene.' });
+  }
+});
+
+router.post('/login/resend', codeSendLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = codes.normalizeEmail(req.body?.email);
+  try {
+    const row = await codes.getPendingRow({ email, purpose: 'login' });
+    if (!row) {
+      return res.status(400).json({
+        error: en ? 'Please sign in again to get a new code.' : 'Yeni kod almak için lütfen tekrar giriş yap.',
+        code: 'CODE_NOT_FOUND',
+      });
+    }
+    const sent = await issueAndSend({ email, purpose: 'login', payload: null, language: langOf(req) });
+    if (!sent.ok) {
+      if (sent.reason === 'mail_failed') return mailFailedResponse(res, en);
+      return cooldownResponse(res, sent, en);
+    }
+    return res.json({ success: true, resendIn: codes.RESEND_COOLDOWN_SEC });
+  } catch (err) {
+    console.error('Giriş kodu yeniden gönderme hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Could not send the code.' : 'Kod gönderilemedi.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// ŞİFREMİ UNUTTUM
+//   POST /password/forgot       { email }             → her durumda aynı yanıt (hesap varlığı sızdırılmaz)
+//   POST /password/verify-code  { email, code }       → { resetToken } (30 dk, tek kullanımlık)
+//   POST /password/reset        { resetToken, password } → { token, user } (eski oturumlar düşer)
+// ---------------------------------------------------------------------------
+router.post('/password/forgot', codeSendLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = codes.normalizeEmail(req.body?.email);
+  if (!EMAIL_RE.test(email) || email.length > 200) {
+    return res.status(400).json({ error: en ? 'Please enter a valid e-mail.' : 'Lütfen geçerli bir e-posta adresi girin.' });
+  }
+  const generic = {
+    success: true,
+    message: en
+      ? 'If an account exists for this e-mail, we sent a 6-digit reset code.'
+      : 'Bu e-postaya ait bir hesap varsa 6 haneli sıfırlama kodu gönderdik.',
+    resendIn: codes.RESEND_COOLDOWN_SEC,
+    expiresIn: codes.CODE_TTL_MIN * 60,
+  };
+  try {
+    const user = await findUserByEmail(email);
+    if (user) {
+      const issued = await codes.issueCode({ email, purpose: 'reset' });
+      if (issued.ok) {
+        // Yanıt süresi hesabın varlığını ele vermesin diye gönderim beklenmez
+        sendCodeEmail({ to: email, purpose: 'reset', code: issued.code, language: user.language || langOf(req), minutes: codes.CODE_TTL_MIN })
+          .catch((err) => {
+            console.error('Şifre sıfırlama e-postası gönderilemedi:', err?.message || err);
+            codes.releaseCooldown(issued.rowId).catch(() => {});
+          });
+      }
+    }
+  } catch (err) {
+    console.error('Şifremi unuttum hatası:', err.message);
+  }
+  return res.json(generic);
+});
+
+router.post('/password/verify-code', codeVerifyLimiter, async (req, res) => {
+  const en = isEn(req);
+  const email = codes.normalizeEmail(req.body?.email);
+  try {
+    const result = await codes.verifyCode({ email, purpose: 'reset', code: req.body?.code });
+    if (!result.ok) return codeErrorResponse(res, result, en);
+    return res.json({ success: true, resetToken: signResetToken({ email, codeId: result.row.id }) });
+  } catch (err) {
+    console.error('Sıfırlama kodu doğrulama hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Verification failed. Please try again.' : 'Doğrulama yapılamadı. Lütfen tekrar dene.' });
+  }
+});
+
+router.post('/password/reset', authLimiter, async (req, res) => {
+  const en = isEn(req);
+  let t;
+  try {
+    t = verifyResetToken(req.body?.resetToken);
+  } catch (_) {
+    return res.status(401).json({
+      error: en ? 'Your reset session expired. Please request a new code.' : 'Sıfırlama oturumunun süresi doldu. Lütfen yeni kod iste.',
+      code: 'RESET_TOKEN_INVALID',
+    });
+  }
+  const password = String(req.body?.password || '');
+  if (req.body?.passwordConfirm !== undefined && req.body.passwordConfirm !== password) {
+    return res.status(400).json({ error: en ? 'Passwords do not match.' : 'Şifreler eşleşmiyor.', code: 'PASSWORD_MISMATCH' });
+  }
+  const pwErr = validatePassword(password, en);
+  if (pwErr) return res.status(400).json({ error: pwErr, code: 'WEAK_PASSWORD' });
+
+  try {
+    const hash = await bcrypt.hash(password, 10);
+    const updated = await db.withTransaction(async (client) => {
+      const row = await codes.getVerifiedRow({ id: t.cid, email: t.email, purpose: 'reset' }, client);
+      if (!row) return null;
+      const u = await client.query(
+        `UPDATE users SET password_hash = $1, password_changed_at = NOW(),
+                email_verified_at = COALESCE(email_verified_at, NOW()),
+                session_version = COALESCE(session_version, 0) + 1, updated_at = NOW()
+          WHERE lower(email) = lower($2) RETURNING *`,
+        [hash, t.email]
+      );
+      await codes.consumeRow(row.id, client);
+      return u.rows[0] || null;
+    });
+    if (!updated) {
+      return res.status(401).json({
+        error: en ? 'This reset code was already used or expired. Please request a new one.' : 'Bu sıfırlama kodu kullanılmış ya da süresi dolmuş. Lütfen yeni kod iste.',
+        code: 'RESET_TOKEN_INVALID',
+      });
+    }
+    // Bu e-postaya ait diğer bekleyen kodlar da geçersiz
+    await codes.invalidateAllForEmail(t.email).catch(() => {});
+    return res.json({ success: true, token: sessionFor(updated), user: withTier(updated) });
+  } catch (err) {
+    console.error('Şifre sıfırlama hatası:', err.message);
+    return res.status(500).json({ error: en ? 'Could not reset password.' : 'Şifre sıfırlanamadı.' });
   }
 });
 
@@ -417,7 +888,21 @@ router.post('/login', authLimiter, async (req, res) => {
     }
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) return res.status(400).json({ error: wrong });
-    return res.json({ token: signSessionToken(user.id), user: withTier(user) });
+
+    if (!isVerified(user)) {
+      // E-posta doğrulanmadan oturum verilmez. Kod e-postaya gönderilir (bekleme süresindeyse yeniden gönderilmez).
+      const sent = await issueAndSend({ email: user.email, purpose: 'login', payload: null, language: langOf(req) });
+      if (!sent.ok && sent.reason === 'mail_failed') return mailFailedResponse(res, en);
+      return res.status(403).json({
+        error: en
+          ? 'Please verify your e-mail. We sent a 6-digit code to your inbox.'
+          : 'Lütfen e-posta adresini doğrula. Gelen kutuna 6 haneli bir kod gönderdik.',
+        code: 'EMAIL_NOT_VERIFIED',
+        email: user.email,
+        resendIn: sent.ok ? codes.RESEND_COOLDOWN_SEC : sent.retryAfter || codes.RESEND_COOLDOWN_SEC,
+      });
+    }
+    return res.json({ token: sessionFor(user), user: withTier(user) });
   } catch (err) {
     console.error('Login Hatası:', err.message);
     return res.status(500).json({ error: en ? 'Sign-in failed.' : 'Giriş yapılırken bir hata oluştu.' });
@@ -461,7 +946,7 @@ router.post('/ai-consent', requireAuth, bindUserScope, async (req, res) => {
 router.delete('/delete-account', requireAuth, bindUserScope, async (req, res) => {
   const userId = req.user.id;
   try {
-    const uRes = await db.query('SELECT id, apple_refresh_token FROM users WHERE id = $1', [userId]);
+    const uRes = await db.query('SELECT id, email, apple_refresh_token FROM users WHERE id = $1', [userId]);
     const user = uRes.rows[0];
     if (!user) return res.json({ success: true, message: 'Hesap zaten silinmiş.' });
 
@@ -491,6 +976,7 @@ router.delete('/delete-account', requireAuth, bindUserScope, async (req, res) =>
       await client.query('UPDATE subscription_events SET user_id = NULL WHERE user_id = $1', [userId]);
       await client.query('DELETE FROM users WHERE id = $1', [userId]);
     });
+    if (user.email) await codes.invalidateAllForEmail(user.email).catch(() => {});
 
     // Yüklenen fotoğraf dosyaları
     try {

@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS users (
   apple_sub               TEXT,
   apple_refresh_token     TEXT,
   is_admin                BOOLEAN DEFAULT FALSE,
+  -- E-posta sahipliği kanıtlandığında (OTP kodu veya Google/Apple) dolar. NULL = doğrulanmamış.
+  email_verified_at       TIMESTAMPTZ,
+  -- Artırıldığında bu kullanıcıya ait tüm oturum token'ları geçersiz olur
+  session_version         INT NOT NULL DEFAULT 0,
+  password_changed_at     TIMESTAMPTZ,
 
   -- Abonelik (tek doğruluk kaynağı: RevenueCat → /api/subscription/sync + webhook)
   is_premium              BOOLEAN DEFAULT FALSE,
@@ -74,6 +79,25 @@ CREATE TABLE IF NOT EXISTS users (
   is_onboarded            BOOLEAN DEFAULT TRUE,
   created_at              TIMESTAMPTZ DEFAULT NOW(),
   updated_at              TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 6 haneli e-posta kodları (kayıt doğrulama / eski hesap doğrulama / şifre sıfırlama).
+-- Kodun kendisi değil HMAC özeti saklanır. Her e-posta + amaç için tek aktif satır.
+CREATE TABLE IF NOT EXISTS email_codes (
+  id            SERIAL PRIMARY KEY,
+  email         TEXT NOT NULL,
+  purpose       TEXT NOT NULL CHECK (purpose IN ('register', 'login', 'reset')),
+  code_hash     TEXT NOT NULL,
+  attempts      INT NOT NULL DEFAULT 0,
+  payload       JSONB,
+  expires_at    TIMESTAMPTZ NOT NULL,
+  last_sent_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  send_count    INT NOT NULL DEFAULT 1,
+  window_start  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  verified_at   TIMESTAMPTZ,
+  consumed_at   TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (email, purpose)
 );
 
 CREATE TABLE IF NOT EXISTS meals (

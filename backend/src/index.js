@@ -131,6 +131,13 @@ async function start() {
   else console.log(`🤖 Gemini modeli: ${modelFor('default')} (sohbet: ${modelFor('chat')})`);
   if (!isRevenueCatConfigured()) console.warn('⚠️ REVENUECAT_SECRET_API_KEY tanımlı değil → satın alımlar sunucuda DOĞRULANAMAZ.');
   if (!process.env.REVENUECAT_WEBHOOK_AUTH) console.warn('⚠️ REVENUECAT_WEBHOOK_AUTH tanımlı değil → abonelik yenileme/iptal webhook’ları reddedilir.');
+  if (!require('./services/mailer').isMailConfigured()) {
+    console.warn('⚠️ SMTP_HOST / RESEND_API_KEY tanımlı değil → doğrulama ve şifre sıfırlama kodları GÖNDERİLEMEZ (e-posta ile kayıt çalışmaz).');
+  }
+  // Süresi dolmuş / kullanılmış e-posta kodlarını saatte bir temizle
+  const purgeCodes = () => require('./services/emailCodes').purgeExpired().catch(() => {});
+  setInterval(purgeCodes, 60 * 60 * 1000).unref();
+  purgeCodes();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`> DietCo API ${PORT} portunda dinliyor`);

@@ -191,4 +191,35 @@ CREATE INDEX IF NOT EXISTS idx_sub_events_user         ON subscription_events (u
 CREATE INDEX IF NOT EXISTS idx_progress_photos_user    ON progress_photos (user_id, photo_date DESC);
 CREATE INDEX IF NOT EXISTS idx_meal_photos_user        ON meal_photos (user_id, created_at DESC);
 
+-- ---------------------------------------------------------------------------
+-- 6) E-posta doğrulama, şifre sıfırlama ve oturum iptali
+-- ---------------------------------------------------------------------------
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at   TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version     INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS email_codes (
+  id            SERIAL PRIMARY KEY,
+  email         TEXT NOT NULL,
+  purpose       TEXT NOT NULL CHECK (purpose IN ('register', 'login', 'reset')),
+  code_hash     TEXT NOT NULL,
+  attempts      INT NOT NULL DEFAULT 0,
+  payload       JSONB,
+  expires_at    TIMESTAMPTZ NOT NULL,
+  last_sent_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  send_count    INT NOT NULL DEFAULT 1,
+  window_start  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  verified_at   TIMESTAMPTZ,
+  consumed_at   TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (email, purpose)
+);
+CREATE INDEX IF NOT EXISTS idx_email_codes_expires ON email_codes (expires_at);
+
+-- Google/Apple'a bağlı hesapların e-postası sağlayıcı tarafından doğrulanmıştır.
+-- Yalnızca şifreyle açılmış eski hesaplar doğrulanmamış kalır: ilk girişte bir kez kodla
+-- doğrulanırlar; gerçek e-posta sahibi kod/Google/Apple ile bu kaydı devralabilir.
+UPDATE users SET email_verified_at = COALESCE(created_at, NOW())
+ WHERE email_verified_at IS NULL AND (google_sub IS NOT NULL OR apple_sub IS NOT NULL);
+
 COMMIT;
