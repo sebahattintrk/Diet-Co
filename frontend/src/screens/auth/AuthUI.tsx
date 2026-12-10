@@ -210,6 +210,7 @@ export const AuthField = React.forwardRef<
     <View style={{ gap: 7 }}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <View
+        collapsable={false}
         style={[
           styles.fieldBox,
           focused && styles.fieldBoxFocused,

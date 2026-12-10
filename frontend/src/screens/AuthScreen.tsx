@@ -998,8 +998,6 @@ const redirectUri = AuthSession.makeRedirectUri({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          automaticallyAdjustKeyboardInsets={false}
         >
           {/* Üst satır: marka + dil seçici (HomeScreen düzeni) */}
           <View style={styles.langRow}>
