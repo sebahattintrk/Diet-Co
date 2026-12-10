@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
@@ -29,15 +30,26 @@ import { AiConsentModal } from '../components/AiConsentModal';
 import { HEALTH_DISCLAIMER, LEGAL_URLS } from '../constants/legal';
 import {
   openManageSubscriptions,
-  presentOfferCodeSheet,
   restorePurchases,
   syncSubscriptionWithBackend,
+  type SyncResult,
 } from '../services/subscription';
+import { OfferCodeRedeem } from '../components/OfferCodeRedeem';
 
 const PROFILE_TR = {
   profile: {
-    eyebrow: 'KİŞİSEL PROFİL',
-    screenTitle: 'Hesap & Durum',
+    eyebrow: 'PROFİL',
+    screenTitle: 'Hesabım',
+    freePlan: 'ÜCRETSİZ',
+    seePlans: 'Planlar',
+    activePlanTitle: '{{tier}} aktif',
+    activePlanSub: 'Tüm premium özellikler açık',
+    manageBtn: 'Yönet',
+    supportSection: 'DESTEK',
+    accountSection: 'HESAP',
+    daysShort: 'gün',
+    rightLegInput: 'Sağ Bacak (cm)',
+    leftLegInput: 'Sol Bacak (cm)',
     proMember: 'PRO ÜYE',
     activeAccount: 'AKTİF HESAP',
     defaultName: 'Kullanıcı',
@@ -152,8 +164,18 @@ const PROFILE_TR = {
 
 const PROFILE_EN = {
   profile: {
-    eyebrow: 'PERSONAL PROFILE',
-    screenTitle: 'Account & Status',
+    eyebrow: 'PROFILE',
+    screenTitle: 'My Account',
+    freePlan: 'FREE',
+    seePlans: 'Plans',
+    activePlanTitle: '{{tier}} active',
+    activePlanSub: 'All premium features unlocked',
+    manageBtn: 'Manage',
+    supportSection: 'SUPPORT',
+    accountSection: 'ACCOUNT',
+    daysShort: 'days',
+    rightLegInput: 'Right Thigh (cm)',
+    leftLegInput: 'Left Thigh (cm)',
     proMember: 'PRO MEMBER',
     plusMember: 'PLUS MEMBER',
     activeAccount: 'ACTIVE ACCOUNT',
@@ -471,15 +493,12 @@ export const ProfileScreen = () => {
     }
   };
 
-  const handleOfferCode = async () => {
-    const opened = await presentOfferCodeSheet();
-    if (opened) {
-      setTimeout(async () => {
-        const result = await syncSubscriptionWithBackend();
-        if (result.user && typeof setUser === 'function') await setUser(result.user);
-        fetchLiveProfile();
-      }, 4000);
+  const handleOfferRedeemed = async (result: SyncResult) => {
+    if (result.user) {
+      setDbUser((prev: any) => ({ ...(prev || {}), ...result.user }));
+      if (typeof setUser === 'function') await setUser(result.user);
     }
+    fetchLiveProfile();
   };
 
   const handleAiConsentPress = () => {
@@ -561,435 +580,384 @@ export const ProfileScreen = () => {
   };
 
   const userInitial = activeUser?.name ? activeUser.name.trim().charAt(0).toUpperCase() : 'U';
+  const tierLabel = userTier === 'pro' ? 'PRO' : userTier === 'plus' ? 'PLUS' : t('profile.freePlan');
+  const tierName = userTier === 'pro' ? 'DietCo Pro' : 'DietCo Plus';
+
+  const fmtCm = (v: any) => (v !== undefined && v !== null && v !== '' && Number(v) > 0 ? `${Number(v)}` : '—');
+  const measurements: { key: string; icon: IoniconName; label: string; value: string; unit?: string }[] = [
+    { key: 'waist', icon: 'resize-outline', label: t('profile.waistLabel'), value: fmtCm(activeUser?.waist_cm), unit: 'cm' },
+    { key: 'arm', icon: 'barbell-outline', label: t('profile.armLabel'), value: fmtCm(activeUser?.arm_cm), unit: 'cm' },
+    { key: 'shoulder', icon: 'body-outline', label: t('profile.shoulderLabel'), value: fmtCm(activeUser?.shoulder_cm), unit: 'cm' },
+    { key: 'rleg', icon: 'walk-outline', label: t('profile.rightLegLabel'), value: fmtCm(activeUser?.right_leg_cm), unit: 'cm' },
+    { key: 'lleg', icon: 'walk-outline', label: t('profile.leftLegLabel'), value: fmtCm(activeUser?.left_leg_cm), unit: 'cm' },
+    {
+      key: 'workout',
+      icon: 'fitness-outline',
+      label: t('profile.weeklyWorkoutLabel'),
+      value: String(activeUser?.workout_days_per_week ?? 0),
+      unit: t('profile.daysShort'),
+    },
+  ];
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.subHeader}>{t('profile.eyebrow')}</Text>
-            <Text style={styles.title}>{t('profile.screenTitle')}</Text>
-          </View>
-          <View style={styles.headerRight}>
-            <View style={styles.langPill}>
-              {(
-                [
-                  { code: 'tr', label: 'TR' },
-                  { code: 'en', label: 'EN' },
-                ] as const
-              ).map((item) => {
-                const active = currentLang === item.code;
-                return (
-                  <TouchableOpacity
-                    key={item.code}
-                    onPress={() => handleLanguageChange(item.code)}
-                    style={[styles.langBtn, active && styles.langBtnActive]}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>
-                      {item.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <View style={styles.memberBadge}>
-              <Ionicons name="shield-checkmark" size={14} color="#059669" />
-              <Text style={styles.memberBadgeText}>
-                {userTier === 'pro' ? t('profile.proMember') : userTier === 'plus' ? t('profile.plusMember') : t('profile.activeAccount')}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Profil Hero Kartı */}
-        <View style={styles.profileHeroCard}>
-          <View style={styles.avatarContainer}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{userInitial}</Text>
-            </View>
-            <View style={styles.onlineRing} />
-          </View>
-
-          <View style={styles.profileDetails}>
-            <Text style={styles.userName}>{activeUser?.name || t('profile.defaultName')}</Text>
-            <Text style={styles.userEmail}>{activeUser?.email || 'user@dietco.app'}</Text>
-
-            <View style={styles.heroPillRow}>
-              <View style={styles.goalPill}>
-                <Ionicons name="flame" size={12} color="#059669" />
-                <Text style={styles.goalPillText}>{translatedGoal}</Text>
+    <View style={styles.root}>
+      <LinearGradient colors={['#F6FAF8', '#FFFFFF', '#F1F7F4']} style={StyleSheet.absoluteFill} />
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView
+            style={styles.container}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Üst bar */}
+            <View style={styles.topBar}>
+              <View>
+                <Text style={styles.eyebrow}>{t('profile.eyebrow')}</Text>
+                <Text style={styles.title}>{t('profile.screenTitle')}</Text>
               </View>
-              {isActualAdmin && (
-                <View style={styles.adminPill}>
-                  <Ionicons name="shield" size={12} color="#FFFFFF" />
-                  <Text style={styles.adminPillText}>{t('profile.adminTag')}</Text>
-                </View>
-              )}
-            </View>
-          </View>
-        </View>
-
-        {/* Canlı İstatistik Kutuları */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>{t('profile.heightLabel')}</Text>
-            <Text style={styles.statNumber}>
-              {currentHeight.toFixed(0)} <Text style={styles.statSub}>cm</Text>
-            </Text>
-          </View>
-
-          <View style={[styles.statBox, styles.statBoxPrimary]}>
-            <Text style={[styles.statLabel, { color: '#059669' }]}>
-              {t('profile.currentWeightLabel')}
-            </Text>
-            <Text style={[styles.statNumber, { color: '#064E3B' }]}>
-              {currentWeight.toFixed(1)} <Text style={[styles.statSub, { color: '#059669' }]}>kg</Text>
-            </Text>
-          </View>
-
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>{t('profile.dynamicAgeLabel')}</Text>
-            <Text style={styles.statNumber}>
-              {currentAge} <Text style={styles.statSub}>{t('profile.ageUnit')}</Text>
-            </Text>
-          </View>
-        </View>
-
-        {/* AI Canlı Kilo Bilgilendirme */}
-        <View style={styles.aiSyncCard}>
-          <View style={styles.aiSyncHeader}>
-            <View style={styles.aiSyncTitleBox}>
-              <View style={styles.sparkleCircle}>
-                <Ionicons name="sparkles" size={16} color="#059669" />
-              </View>
-              <Text style={styles.aiSyncTitle}>{t('profile.aiSyncTitle')}</Text>
-            </View>
-            <View style={styles.liveIndicator}>
-              <View style={styles.liveDot} />
-              <Text style={styles.liveText}>{t('profile.liveActive')}</Text>
-            </View>
-          </View>
-
-          <Text style={styles.aiSyncBody}>
-            {t('profile.aiSyncBodyBefore')}
-            <Text style={styles.boldCallout}>{t('profile.aiSyncQuote1')}</Text>
-            {t('profile.aiSyncOr')}
-            <Text style={styles.boldCallout}>{t('profile.aiSyncQuote2')}</Text>
-            {t('profile.aiSyncBodyAfter')}
-          </Text>
-
-          <View style={styles.aiSyncFooter}>
-            <Ionicons name="git-compare-outline" size={15} color="#047857" />
-            <Text style={styles.aiSyncFooterText}>{t('profile.aiSyncFooter')}</Text>
-          </View>
-        </View>
-
-        {/* VÜCUT ÖLÇÜLERİ VE AKTİVİTE */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeader}>{t('profile.measurementsSection')}</Text>
-          <TouchableOpacity onPress={handleOpenEditModal} style={styles.editButton} activeOpacity={0.7}>
-            <Ionicons name="pencil" size={12} color="#059669" />
-            <Text style={styles.editButtonText}>{t('profile.editBtn')}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.cardGroup}>
-          <View style={styles.gridRow}>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>{t('profile.waistLabel')}</Text>
-              <Text style={styles.gridCellValue}>
-                {activeUser?.waist_cm ? `${activeUser.waist_cm} cm` : '—'}
-              </Text>
-            </View>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>{t('profile.armLabel')}</Text>
-              <Text style={styles.gridCellValue}>
-                {activeUser?.arm_cm ? `${activeUser.arm_cm} cm` : '—'}
-              </Text>
-            </View>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>{t('profile.shoulderLabel')}</Text>
-              <Text style={styles.gridCellValue}>
-                {activeUser?.shoulder_cm ? `${activeUser.shoulder_cm} cm` : '—'}
-              </Text>
-            </View>
-          </View>
-          <View style={styles.horizontalLine} />
-          <View style={styles.gridRow}>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>{t('profile.rightLegLabel')}</Text>
-              <Text style={styles.gridCellValue}>
-                {activeUser?.right_leg_cm ? `${activeUser.right_leg_cm} cm` : '—'}
-              </Text>
-            </View>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>{t('profile.leftLegLabel')}</Text>
-              <Text style={styles.gridCellValue}>
-                {activeUser?.left_leg_cm ? `${activeUser.left_leg_cm} cm` : '—'}
-              </Text>
-            </View>
-            <View style={styles.gridCell}>
-              <Text style={styles.gridCellLabel}>{t('profile.weeklyWorkoutLabel')}</Text>
-              <Text style={styles.gridCellValue}>
-                {t('profile.daysUnit', {
-                  count: activeUser?.workout_days_per_week ?? 4,
+              <View style={styles.langPill}>
+                {(
+                  [
+                    { code: 'tr', label: 'TR' },
+                    { code: 'en', label: 'EN' },
+                  ] as const
+                ).map((item) => {
+                  const active = currentLang === item.code;
+                  return (
+                    <TouchableOpacity
+                      key={item.code}
+                      onPress={() => handleLanguageChange(item.code)}
+                      style={[styles.langBtn, active && styles.langBtnActive]}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>{item.label}</Text>
+                    </TouchableOpacity>
+                  );
                 })}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* 💳 ABONELİK (App Store 3.1.1 / 3.1.2) */}
-        <Text style={styles.sectionLabel}>{t('profile.subscriptionSection')}</Text>
-        {userTier !== 'pro' && (
-          <TouchableOpacity style={styles.couponButton} onPress={() => setPaywallVisible(true)} activeOpacity={0.85}>
-            <View style={styles.couponIconCircle}>
-              <Ionicons name="sparkles-outline" size={18} color="#059669" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.couponButtonTitle}>{t('profile.upgradeTitle')}</Text>
-              <Text style={styles.couponButtonSub}>{t('profile.upgradeSub')}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity style={styles.couponButton} onPress={handleRestore} disabled={restoring} activeOpacity={0.85}>
-          <View style={styles.couponIconCircle}>
-            {restoring ? <ActivityIndicator size="small" color="#059669" /> : <Ionicons name="refresh-outline" size={18} color="#059669" />}
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>{t('profile.restoreTitle')}</Text>
-            <Text style={styles.couponButtonSub}>{t('profile.restoreSub')}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-        </TouchableOpacity>
-        {userTier !== 'free' && (
-          <TouchableOpacity style={styles.couponButton} onPress={() => openManageSubscriptions()} activeOpacity={0.85}>
-            <View style={styles.couponIconCircle}>
-              <Ionicons name="card-outline" size={18} color="#059669" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.couponButtonTitle}>{t('profile.manageSubTitle')}</Text>
-              <Text style={styles.couponButtonSub}>{t('profile.manageSubSub')}</Text>
-            </View>
-            <Ionicons name="open-outline" size={16} color="#94A3B8" />
-          </TouchableOpacity>
-        )}
-        {Platform.OS === 'ios' && (
-          <TouchableOpacity style={styles.couponButton} onPress={handleOfferCode} activeOpacity={0.85}>
-            <View style={styles.couponIconCircle}>
-              <Ionicons name="gift-outline" size={18} color="#059669" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.couponButtonTitle}>{t('profile.couponTitle')}</Text>
-              <Text style={styles.couponButtonSub}>{t('profile.couponSub')}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-          </TouchableOpacity>
-        )}
-
-        {/* 🔒 GİZLİLİK VE YASAL (App Store 5.1.1 / 5.1.2 / 1.4.1) */}
-        <Text style={styles.sectionLabel}>{t('profile.privacySection')}</Text>
-        <TouchableOpacity style={styles.couponButton} onPress={handleAiConsentPress} activeOpacity={0.85}>
-          <View style={styles.couponIconCircle}>
-            <Ionicons name={activeUser?.ai_consent_at ? 'shield-checkmark-outline' : 'shield-outline'} size={18} color="#059669" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>{t('profile.aiConsentTitle')}</Text>
-            <Text style={styles.couponButtonSub}>
-              {activeUser?.ai_consent_at ? t('profile.aiConsentOn') : t('profile.aiConsentOff')}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.couponButton} onPress={() => Linking.openURL(LEGAL_URLS.privacy)} activeOpacity={0.85}>
-          <View style={styles.couponIconCircle}>
-            <Ionicons name="lock-closed-outline" size={18} color="#059669" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>{t('profile.privacyTitle')}</Text>
-          </View>
-          <Ionicons name="open-outline" size={16} color="#94A3B8" />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.couponButton} onPress={() => Linking.openURL(LEGAL_URLS.terms)} activeOpacity={0.85}>
-          <View style={styles.couponIconCircle}>
-            <Ionicons name="document-text-outline" size={18} color="#059669" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>{t('profile.termsTitle')}</Text>
-          </View>
-          <Ionicons name="open-outline" size={16} color="#94A3B8" />
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.couponButton}
-          onPress={() => Alert.alert(t('profile.disclaimerTitle'), HEALTH_DISCLAIMER[currentLang])}
-          activeOpacity={0.85}
-        >
-          <View style={styles.couponIconCircle}>
-            <Ionicons name="medkit-outline" size={18} color="#059669" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.couponButtonTitle}>{t('profile.disclaimerTitle')}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-        </TouchableOpacity>
-
-        {/* 📩 GERİ BİLDİRİM & DESTEK BUTONU */}
-        <TouchableOpacity
-          style={styles.feedbackButton}
-          onPress={() => setFeedbackModalVisible(true)}
-          activeOpacity={0.85}
-        >
-          <View style={styles.feedbackIconCircle}>
-            <Ionicons name="mail-outline" size={18} color="#059669" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.feedbackButtonTitle}>{t('profile.feedbackTitle')}</Text>
-            <Text style={styles.feedbackButtonSub}>{t('profile.feedbackSub')}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-        </TouchableOpacity>
-
-        {/* 🛡️ YÖNETİCİ PANELİ */}
-        {isActualAdmin && (
-          <View style={styles.adminCard}>
-            <View style={styles.adminCardHeader}>
-              <View style={styles.adminTag}>
-                <Ionicons name="shield-checkmark" size={13} color="#FFFFFF" />
-                <Text style={styles.adminTagText}>{t('profile.adminPanelTag')}</Text>
               </View>
-              <TouchableOpacity onPress={fetchAdminStats} hitSlop={10} activeOpacity={0.7}>
-                <Ionicons name="refresh" size={18} color="#059669" />
-              </TouchableOpacity>
             </View>
-            <Text style={styles.adminCardTitle}>{t('profile.adminStatsTitle')}</Text>
-            <Text style={styles.adminCardSub}>{t('profile.adminStatsSub')}</Text>
 
-            {loadingAdminStats ? (
-              <ActivityIndicator size="small" color="#059669" style={{ marginVertical: 14 }} />
-            ) : adminCoupons.length === 0 ? (
-              <Text style={styles.adminEmptyText}>{t('profile.adminEmpty')}</Text>
-            ) : (
-              <View style={{ marginTop: 8 }}>
-                {adminCoupons.map((c: any) => (
-                  <View key={c.id} style={styles.adminCouponRow}>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={styles.adminCodeText}>{c.code}</Text>
-                        <View
-                          style={[
-                            styles.statusDot,
-                            { backgroundColor: c.is_active ? '#10B981' : '#EF4444' },
-                          ]}
-                        />
-                      </View>
-                      <Text style={styles.adminDetailSub}>
-                        {c.days_granted > 0
-                          ? t('profile.adminDaysPro', { days: c.days_granted })
-                          : t('profile.adminUnlimited')}{' '}
-                        • {t('profile.adminMaxUses', { max: c.max_uses })}
-                      </Text>
+            {/* Hero kartı */}
+            <View style={styles.heroShadow}>
+              <LinearGradient
+                colors={['#053B2C', '#065F46', '#047857']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.hero}
+              >
+                <View style={[styles.heroOrb, { width: 220, height: 220, top: -90, right: -70 }]} />
+                <View style={[styles.heroOrb, { width: 140, height: 140, bottom: -60, left: -40, opacity: 0.06 }]} />
+
+                <View style={styles.heroTop}>
+                  <LinearGradient colors={['#A7F3D0', '#34D399', '#10B981']} style={styles.avatarRing}>
+                    <View style={styles.avatar}>
+                      <Text style={styles.avatarText}>{userInitial}</Text>
                     </View>
+                  </LinearGradient>
 
-                    <View style={styles.adminCountBadge}>
-                      <Text style={styles.adminCountNumber}>{c.used_count || 0}</Text>
-                      <Text style={styles.adminCountLabel}>{t('profile.adminPurchaseLabel')}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.userName} numberOfLines={1}>
+                      {activeUser?.name || t('profile.defaultName')}
+                    </Text>
+                    {activeUser?.email ? (
+                      <Text style={styles.userEmail} numberOfLines={1}>
+                        {activeUser.email}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.chipRow}>
+                      {userTier === 'pro' ? (
+                        <LinearGradient
+                          colors={['#FDE68A', '#F5C451', '#E6A93A']}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 1 }}
+                          style={styles.tierChip}
+                        >
+                          <Ionicons name="diamond" size={11} color="#5B3B00" />
+                          <Text style={[styles.tierChipText, { color: '#5B3B00' }]}>{tierLabel}</Text>
+                        </LinearGradient>
+                      ) : (
+                        <View style={[styles.tierChip, userTier === 'plus' ? styles.tierChipPlus : styles.tierChipFree]}>
+                          <Ionicons
+                            name={userTier === 'plus' ? 'star' : 'leaf-outline'}
+                            size={11}
+                            color={userTier === 'plus' ? '#064E3B' : '#D1FAE5'}
+                          />
+                          <Text style={[styles.tierChipText, { color: userTier === 'plus' ? '#064E3B' : '#D1FAE5' }]}>
+                            {tierLabel}
+                          </Text>
+                        </View>
+                      )}
+                      <View style={styles.glassChip}>
+                        <Ionicons name="flag-outline" size={11} color="#D1FAE5" />
+                        <Text style={styles.glassChipText} numberOfLines={1}>
+                          {translatedGoal}
+                        </Text>
+                      </View>
+                      {isActualAdmin && (
+                        <View style={styles.glassChip}>
+                          <Ionicons name="shield-checkmark" size={11} color="#D1FAE5" />
+                          <Text style={styles.glassChipText}>{t('profile.adminTag')}</Text>
+                        </View>
+                      )}
                     </View>
                   </View>
-                ))}
+                </View>
+
+                <View style={styles.heroDivider} />
+
+                <View style={styles.heroStats}>
+                  <HeroStat label={t('profile.heightLabel')} value={currentHeight.toFixed(0)} unit="cm" />
+                  <View style={styles.heroStatSep} />
+                  <HeroStat label={t('profile.currentWeightLabel')} value={currentWeight.toFixed(1)} unit="kg" />
+                  <View style={styles.heroStatSep} />
+                  <HeroStat label={t('profile.dynamicAgeLabel')} value={String(currentAge)} unit={t('profile.ageUnit')} />
+                </View>
+              </LinearGradient>
+            </View>
+
+            {/* Üyelik kartı */}
+            {userTier !== 'pro' ? (
+              <TouchableOpacity activeOpacity={0.9} onPress={() => setPaywallVisible(true)} style={styles.memberCard}>
+                <LinearGradient colors={['#34D399', '#059669']} style={styles.memberIcon}>
+                  <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+                </LinearGradient>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.memberTitle}>{t('profile.upgradeTitle')}</Text>
+                  <Text style={styles.memberSub}>{t('profile.upgradeSub')}</Text>
+                </View>
+                <LinearGradient
+                  colors={['#10B981', '#059669', '#047857']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.memberCta}
+                >
+                  <Text style={styles.memberCtaText}>{t('profile.seePlans')}</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.memberCard}>
+                <LinearGradient colors={['#FDE68A', '#E6A93A']} style={styles.memberIcon}>
+                  <Ionicons name="diamond" size={17} color="#5B3B00" />
+                </LinearGradient>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.memberTitle}>{t('profile.activePlanTitle', { tier: tierName })}</Text>
+                  <Text style={styles.memberSub}>{t('profile.activePlanSub')}</Text>
+                </View>
+                <TouchableOpacity onPress={() => openManageSubscriptions()} style={styles.memberGhostBtn} activeOpacity={0.8}>
+                  <Text style={styles.memberGhostText}>{t('profile.manageBtn')}</Text>
+                </TouchableOpacity>
               </View>
             )}
-          </View>
-        )}
 
-        {/* Oturumu Kapat */}
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} activeOpacity={0.8}>
-          <Ionicons name="log-out-outline" size={18} color="#DC2626" />
-          <Text style={styles.logoutButtonText}>{t('profile.logoutBtn')}</Text>
-        </TouchableOpacity>
+            {/* AI canlı kilo takibi */}
+            <View style={styles.aiCard}>
+              <View style={styles.aiHeader}>
+                <View style={styles.aiIcon}>
+                  <Ionicons name="sparkles" size={15} color="#059669" />
+                </View>
+                <Text style={styles.aiTitle}>{t('profile.aiSyncTitle')}</Text>
+                <View style={styles.livePill}>
+                  <View style={styles.liveDot} />
+                  <Text style={styles.liveText}>{t('profile.liveActive')}</Text>
+                </View>
+              </View>
+              <Text style={styles.aiBody}>
+                {t('profile.aiSyncBodyBefore')}
+                <Text style={styles.aiQuote}>{t('profile.aiSyncQuote1')}</Text>
+                {t('profile.aiSyncOr')}
+                <Text style={styles.aiQuote}>{t('profile.aiSyncQuote2')}</Text>
+                {t('profile.aiSyncBodyAfter')}
+              </Text>
+              <View style={styles.aiFooter}>
+                <Ionicons name="git-compare-outline" size={14} color="#047857" />
+                <Text style={styles.aiFooterText}>{t('profile.aiSyncFooter')}</Text>
+              </View>
+            </View>
 
-        {/* Hesap Sil */}
-        <TouchableOpacity style={styles.deleteButton} onPress={handleDeleteAccount} activeOpacity={0.7}>
-          <Ionicons name="trash-outline" size={15} color="#94A3B8" />
-          <Text style={styles.deleteButtonText}>{t('profile.deleteAccountBtn')}</Text>
-        </TouchableOpacity>
+            {/* Vücut ölçüleri */}
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionLabel}>{t('profile.measurementsSection')}</Text>
+              <TouchableOpacity onPress={handleOpenEditModal} style={styles.editPill} activeOpacity={0.75}>
+                <Ionicons name="create-outline" size={13} color="#059669" />
+                <Text style={styles.editPillText}>{t('profile.editBtn')}</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.measureGrid}>
+              {measurements.map((m) => (
+                <TouchableOpacity key={m.key} style={styles.measureTile} onPress={handleOpenEditModal} activeOpacity={0.8}>
+                  <View style={styles.measureIcon}>
+                    <Ionicons name={m.icon} size={15} color="#059669" />
+                  </View>
+                  <Text style={styles.measureLabel} numberOfLines={1}>
+                    {m.label}
+                  </Text>
+                  <Text style={styles.measureValue}>
+                    {m.value}
+                    {m.value !== '—' && m.unit ? <Text style={styles.measureUnit}> {m.unit}</Text> : null}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
 
-        <Text style={styles.versionFooter}>{t('profile.versionFooter')}</Text>
-      </ScrollView>
+            {/* Abonelik */}
+            <Text style={styles.groupLabel}>{t('profile.subscriptionSection')}</Text>
+            <View style={styles.group}>
+              <SettingsRow
+                icon="refresh-outline"
+                title={t('profile.restoreTitle')}
+                subtitle={t('profile.restoreSub')}
+                onPress={handleRestore}
+                loading={restoring}
+              />
+              {userTier !== 'free' && (
+                <>
+                  <View style={styles.rowDivider} />
+                  <SettingsRow
+                    icon="card-outline"
+                    title={t('profile.manageSubTitle')}
+                    subtitle={t('profile.manageSubSub')}
+                    onPress={() => openManageSubscriptions()}
+                    external
+                  />
+                </>
+              )}
+              <View style={styles.rowDivider} />
+              <OfferCodeRedeem variant="row" onRedeemed={handleOfferRedeemed} />
+            </View>
+
+            {/* Gizlilik ve yasal */}
+            <Text style={styles.groupLabel}>{t('profile.privacySection')}</Text>
+            <View style={styles.group}>
+              <SettingsRow
+                icon={activeUser?.ai_consent_at ? 'shield-checkmark-outline' : 'shield-outline'}
+                title={t('profile.aiConsentTitle')}
+                subtitle={activeUser?.ai_consent_at ? t('profile.aiConsentOn') : t('profile.aiConsentOff')}
+                onPress={handleAiConsentPress}
+                badge={activeUser?.ai_consent_at ? 'on' : 'off'}
+              />
+              <View style={styles.rowDivider} />
+              <SettingsRow icon="lock-closed-outline" title={t('profile.privacyTitle')} onPress={() => Linking.openURL(LEGAL_URLS.privacy)} external />
+              <View style={styles.rowDivider} />
+              <SettingsRow icon="document-text-outline" title={t('profile.termsTitle')} onPress={() => Linking.openURL(LEGAL_URLS.terms)} external />
+              <View style={styles.rowDivider} />
+              <SettingsRow
+                icon="medkit-outline"
+                title={t('profile.disclaimerTitle')}
+                onPress={() => Alert.alert(t('profile.disclaimerTitle'), HEALTH_DISCLAIMER[currentLang])}
+              />
+            </View>
+
+            {/* Destek */}
+            <Text style={styles.groupLabel}>{t('profile.supportSection')}</Text>
+            <View style={styles.group}>
+              <SettingsRow
+                icon="chatbubble-ellipses-outline"
+                title={t('profile.feedbackTitle')}
+                subtitle={t('profile.feedbackSub')}
+                onPress={() => setFeedbackModalVisible(true)}
+              />
+            </View>
+
+            {/* Yönetici paneli */}
+            {isActualAdmin && (
+              <View style={styles.adminCard}>
+                <View style={styles.adminCardHeader}>
+                  <View style={styles.adminTag}>
+                    <Ionicons name="shield-checkmark" size={12} color="#FFFFFF" />
+                    <Text style={styles.adminTagText}>{t('profile.adminPanelTag')}</Text>
+                  </View>
+                  <TouchableOpacity onPress={fetchAdminStats} hitSlop={10} activeOpacity={0.7}>
+                    <Ionicons name="refresh" size={18} color="#059669" />
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.adminCardTitle}>{t('profile.adminStatsTitle')}</Text>
+                <Text style={styles.adminCardSub}>{t('profile.adminStatsSub')}</Text>
+
+                {loadingAdminStats ? (
+                  <ActivityIndicator size="small" color="#059669" style={{ marginVertical: 14 }} />
+                ) : adminCoupons.length === 0 ? (
+                  <Text style={styles.adminEmptyText}>{t('profile.adminEmpty')}</Text>
+                ) : (
+                  <View style={{ marginTop: 4 }}>
+                    {adminCoupons.map((c: any) => (
+                      <View key={c.id} style={styles.adminCouponRow}>
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={styles.adminCodeText}>{c.code}</Text>
+                            <View style={[styles.statusDot, { backgroundColor: c.is_active ? '#10B981' : '#EF4444' }]} />
+                          </View>
+                          <Text style={styles.adminDetailSub}>
+                            {c.days_granted > 0 ? t('profile.adminDaysPro', { days: c.days_granted }) : t('profile.adminUnlimited')}{' '}
+                            • {t('profile.adminMaxUses', { max: c.max_uses })}
+                          </Text>
+                        </View>
+                        <View style={styles.adminCountBadge}>
+                          <Text style={styles.adminCountNumber}>{c.used_count || 0}</Text>
+                          <Text style={styles.adminCountLabel}>{t('profile.adminPurchaseLabel')}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Hesap */}
+            <Text style={styles.groupLabel}>{t('profile.accountSection')}</Text>
+            <View style={styles.group}>
+              <TouchableOpacity style={styles.logoutRow} onPress={handleLogout} activeOpacity={0.7}>
+                <View style={[styles.rowIcon, { backgroundColor: '#FEF2F2' }]}>
+                  <Ionicons name="log-out-outline" size={17} color="#DC2626" />
+                </View>
+                <Text style={styles.logoutText}>{t('profile.logoutBtn')}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity style={styles.deleteButton} onPress={handleDeleteAccount} activeOpacity={0.7}>
+              <Ionicons name="trash-outline" size={14} color="#94A3B8" />
+              <Text style={styles.deleteButtonText}>{t('profile.deleteAccountBtn')}</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.versionFooter}>{t('profile.versionFooter')}</Text>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
 
       {/* Vücut Ölçüleri Modalı */}
-      <Modal
-        visible={modalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
+            <View style={styles.modalGrabber} />
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{t('profile.editModalTitle')}</Text>
-              <Pressable onPress={() => setModalVisible(false)} hitSlop={10}>
-                <Ionicons name="close" size={22} color="#64748B" />
+              <Pressable onPress={() => setModalVisible(false)} hitSlop={10} style={styles.modalClose}>
+                <Ionicons name="close" size={18} color="#64748B" />
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: 300 }}>
+            <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
               <View style={styles.inputRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>{t('profile.waistInput')}</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    value={waist}
-                    onChangeText={setWaist}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>{t('profile.armInput')}</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    value={arm}
-                    onChangeText={setArm}
-                  />
-                </View>
+                <MeasureInput label={t('profile.waistInput')} value={waist} onChangeText={setWaist} />
+                <MeasureInput label={t('profile.armInput')} value={arm} onChangeText={setArm} />
               </View>
               <View style={styles.inputRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>{t('profile.shoulderInput')}</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    value={shoulder}
-                    onChangeText={setShoulder}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>{t('profile.weeklyWorkoutInput')}</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    keyboardType="numeric"
-                    value={workoutDays}
-                    onChangeText={setWorkoutDays}
-                  />
-                </View>
+                <MeasureInput label={t('profile.shoulderInput')} value={shoulder} onChangeText={setShoulder} />
+                <MeasureInput label={t('profile.weeklyWorkoutInput')} value={workoutDays} onChangeText={setWorkoutDays} />
+              </View>
+              <View style={styles.inputRow}>
+                <MeasureInput label={t('profile.rightLegInput')} value={rightLeg} onChangeText={setRightLeg} />
+                <MeasureInput label={t('profile.leftLegInput')} value={leftLeg} onChangeText={setLeftLeg} />
               </View>
             </ScrollView>
 
-            <TouchableOpacity onPress={handleSaveMeasurements} disabled={saving} style={styles.saveBtn}>
-              {saving ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.saveBtnText}>{t('profile.saveBtn')}</Text>
-              )}
+            <TouchableOpacity onPress={handleSaveMeasurements} disabled={saving} activeOpacity={0.9}>
+              <LinearGradient colors={['#10B981', '#059669', '#047857']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.saveBtn}>
+                {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>{t('profile.saveBtn')}</Text>}
+              </LinearGradient>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -1020,18 +988,16 @@ export const ProfileScreen = () => {
         transparent
         onRequestClose={() => setFeedbackModalVisible(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
+            <View style={styles.modalGrabber} />
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{t('profile.feedbackModalTitle')}</Text>
-              <Pressable onPress={() => setFeedbackModalVisible(false)} hitSlop={10}>
-                <Ionicons name="close" size={22} color="#64748B" />
+              <Pressable onPress={() => setFeedbackModalVisible(false)} hitSlop={10} style={styles.modalClose}>
+                <Ionicons name="close" size={18} color="#64748B" />
               </Pressable>
             </View>
-            <View style={{ marginTop: 10 }}>
+            <View style={{ marginTop: 6 }}>
               <TextInput
                 style={styles.modalInput}
                 placeholder={t('profile.subjectPlaceholder')}
@@ -1040,7 +1006,7 @@ export const ProfileScreen = () => {
                 onChangeText={setFeedbackSubject}
               />
               <TextInput
-                style={[styles.modalInput, { height: 90, marginTop: 10 }]}
+                style={[styles.modalInput, { height: 110, marginTop: 10, textAlignVertical: 'top' }]}
                 multiline
                 placeholder={t('profile.messagePlaceholder')}
                 placeholderTextColor="#94A3B8"
@@ -1048,130 +1014,279 @@ export const ProfileScreen = () => {
                 onChangeText={setFeedbackMessage}
               />
             </View>
-            <TouchableOpacity
-              onPress={handleSendFeedback}
-              disabled={sendingFeedback}
-              style={[styles.saveBtn, { marginTop: 16 }]}
-            >
-              {sendingFeedback ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.saveBtnText}>{t('profile.sendBtn')}</Text>
-              )}
+            <TouchableOpacity onPress={handleSendFeedback} disabled={sendingFeedback} activeOpacity={0.9} style={{ marginTop: 16 }}>
+              <LinearGradient colors={['#10B981', '#059669', '#047857']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.saveBtn}>
+                {sendingFeedback ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveBtnText}>{t('profile.sendBtn')}</Text>}
+              </LinearGradient>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 };
 
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function HeroStat({ label, value, unit }: { label: string; value: string; unit: string }) {
+  return (
+    <View style={styles.heroStat}>
+      <Text style={styles.heroStatValue}>
+        {value}
+        <Text style={styles.heroStatUnit}> {unit}</Text>
+      </Text>
+      <Text style={styles.heroStatLabel} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+function SettingsRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  external,
+  loading,
+  badge,
+}: {
+  icon: IoniconName;
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  external?: boolean;
+  loading?: boolean;
+  badge?: 'on' | 'off';
+}) {
+  return (
+    <TouchableOpacity style={styles.row} onPress={onPress} disabled={loading} activeOpacity={0.7}>
+      <View style={styles.rowIcon}>
+        {loading ? <ActivityIndicator size="small" color="#059669" /> : <Ionicons name={icon} size={17} color="#059669" />}
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.rowTitle}>{title}</Text>
+        {subtitle ? (
+          <Text style={styles.rowSub} numberOfLines={2}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      {badge ? (
+        <View style={[styles.stateBadge, badge === 'on' ? styles.stateOn : styles.stateOff]}>
+          <View style={[styles.stateDot, { backgroundColor: badge === 'on' ? '#10B981' : '#94A3B8' }]} />
+        </View>
+      ) : null}
+      <Ionicons name={external ? 'open-outline' : 'chevron-forward'} size={external ? 15 : 17} color="#A3B1AB" />
+    </TouchableOpacity>
+  );
+}
+
+function MeasureInput({ label, value, onChangeText }: { label: string; value: string; onChangeText: (v: string) => void }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      <TextInput
+        style={styles.modalInput}
+        keyboardType="decimal-pad"
+        value={value}
+        onChangeText={onChangeText}
+        placeholder="—"
+        placeholderTextColor="#B6C2BD"
+      />
+    </View>
+  );
+}
+
+const HAIRLINE = '#E5EAE8';
+const CARD_SHADOW = {
+  shadowColor: '#0B3B2E',
+  shadowOffset: { width: 0, height: 6 },
+  shadowOpacity: 0.06,
+  shadowRadius: 18,
+  elevation: 2,
+} as const;
+
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#F8FAF9' },
+  root: { flex: 1, backgroundColor: '#F6FAF8' },
+  safeArea: { flex: 1 },
   container: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 110 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 },
-  subHeader: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 1.2 },
-  title: { fontSize: 26, fontWeight: '900', color: '#064E3B', marginTop: 2 },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  langPill: {
-    flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    padding: 2,
-    borderWidth: 1,
-    borderColor: '#E6EFE9',
+  scrollContent: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 120 },
+
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 18 },
+  eyebrow: { fontSize: 11, fontWeight: '800', color: '#059669', letterSpacing: 1.4 },
+  title: { fontSize: 28, fontWeight: '900', color: '#0B2B22', marginTop: 2, letterSpacing: -0.5 },
+  langPill: { flexDirection: 'row', backgroundColor: '#FFFFFF', borderRadius: 12, padding: 3, borderWidth: 1, borderColor: HAIRLINE },
+  langBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9 },
+  langBtnActive: { backgroundColor: '#059669' },
+  langBtnText: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 0.4 },
+  langBtnTextActive: { color: '#FFFFFF' },
+
+  heroShadow: {
+    borderRadius: 28,
+    marginBottom: 14,
+    backgroundColor: '#065F46',
+    shadowColor: '#064E3B',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.28,
+    shadowRadius: 24,
+    elevation: 8,
   },
-  langBtn: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8 },
-  langBtnActive: { backgroundColor: '#ECFDF5' },
-  langBtnText: { fontSize: 10.5, fontWeight: '700', color: '#64748B' },
-  langBtnTextActive: { color: '#059669', fontWeight: '900' },
-  memberBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0' },
-  memberBadgeText: { fontSize: 11, fontWeight: '800', color: '#047857', letterSpacing: 0.5 },
-  profileHeroCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 22, padding: 18, borderWidth: 1, borderColor: '#E6EFE9', shadowColor: '#064E3B', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.04, shadowRadius: 14, elevation: 2, marginBottom: 16 },
-  avatarContainer: { position: 'relative', marginRight: 16 },
-  avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#ECFDF5', borderWidth: 2, borderColor: '#10B981', alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 24, fontWeight: '900', color: '#047857' },
-  onlineRing: { position: 'absolute', bottom: 0, right: 2, width: 13, height: 13, borderRadius: 6.5, backgroundColor: '#10B981', borderWidth: 2, borderColor: '#FFFFFF' },
-  profileDetails: { flex: 1 },
-  userName: { fontSize: 19, fontWeight: '800', color: '#0F172A' },
-  userEmail: { fontSize: 12, color: '#64748B', marginTop: 1 },
-  heroPillRow: { flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' },
-  goalPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F0FDF4', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1, borderColor: '#DCFCE7' },
-  goalPillText: { fontSize: 11, fontWeight: '700', color: '#047857' },
-  adminPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0F172A', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-  adminPillText: { fontSize: 10, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5 },
-  statsContainer: { flexDirection: 'row', gap: 10, marginBottom: 16 },
-  statBox: { flex: 1, backgroundColor: '#FFFFFF', borderRadius: 18, paddingVertical: 14, paddingHorizontal: 8, alignItems: 'center', borderWidth: 1, borderColor: '#E6EFE9' },
-  statBoxPrimary: { backgroundColor: '#F0FDF4', borderColor: '#A7F3D0', position: 'relative' },
-  statLabel: { fontSize: 10, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.8, marginBottom: 4 },
-  statNumber: { fontSize: 18, fontWeight: '900', color: '#0F172A' },
-  statSub: { fontSize: 11, fontWeight: '600', color: '#64748B' },
-  aiSyncCard: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, borderWidth: 1.5, borderColor: '#A7F3D0', marginBottom: 22, shadowColor: '#059669', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 2 },
-  aiSyncHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  aiSyncTitleBox: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sparkleCircle: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
-  aiSyncTitle: { fontSize: 13, fontWeight: '800', color: '#064E3B' },
-  liveIndicator: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#ECFDF5', paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 10 },
+  hero: { borderRadius: 28, padding: 20, overflow: 'hidden' },
+  heroOrb: { position: 'absolute', borderRadius: 999, backgroundColor: '#FFFFFF', opacity: 0.08 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  avatarRing: { width: 70, height: 70, borderRadius: 35, padding: 2.5, alignItems: 'center', justifyContent: 'center' },
+  avatar: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 33,
+    backgroundColor: '#064E3B',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#065F46',
+  },
+  avatarText: { fontSize: 27, fontWeight: '900', color: '#ECFDF5' },
+  userName: { fontSize: 20, fontWeight: '800', color: '#FFFFFF', letterSpacing: -0.3 },
+  userEmail: { fontSize: 12.5, color: 'rgba(236,253,245,0.72)', marginTop: 2 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
+  tierChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  tierChipPlus: { backgroundColor: '#A7F3D0' },
+  tierChipFree: { backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
+  tierChipText: { fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 },
+  glassChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    maxWidth: 170,
+  },
+  glassChipText: { fontSize: 11, fontWeight: '700', color: '#D1FAE5' },
+  heroDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 16 },
+  heroStats: { flexDirection: 'row', alignItems: 'center' },
+  heroStat: { flex: 1, alignItems: 'center' },
+  heroStatSep: { width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.12)' },
+  heroStatValue: { fontSize: 21, fontWeight: '900', color: '#FFFFFF', letterSpacing: -0.3 },
+  heroStatUnit: { fontSize: 12, fontWeight: '700', color: 'rgba(209,250,229,0.75)' },
+  heroStatLabel: { fontSize: 9.5, fontWeight: '800', color: 'rgba(209,250,229,0.65)', letterSpacing: 1, marginTop: 3 },
+
+  memberCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: HAIRLINE,
+    marginBottom: 14,
+    ...CARD_SHADOW,
+  },
+  memberIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  memberTitle: { fontSize: 14.5, fontWeight: '800', color: '#0F172A' },
+  memberSub: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+  memberCta: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 999 },
+  memberCtaText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  memberGhostBtn: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' },
+  memberGhostText: { color: '#047857', fontSize: 12, fontWeight: '800' },
+
+  aiCard: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 16, borderWidth: 1, borderColor: HAIRLINE, marginBottom: 22, ...CARD_SHADOW },
+  aiHeader: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
+  aiIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  aiTitle: { flex: 1, fontSize: 13.5, fontWeight: '800', color: '#0B2B22' },
+  livePill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#ECFDF5', paddingHorizontal: 9, paddingVertical: 3.5, borderRadius: 999 },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
-  liveText: { fontSize: 10, fontWeight: '800', color: '#059669' },
-  aiSyncBody: { fontSize: 12, color: '#475569', lineHeight: 18, marginTop: 2 },
-  boldCallout: { fontWeight: '800', color: '#064E3B' },
-  aiSyncFooter: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, backgroundColor: '#F0FDF4', borderRadius: 10, padding: 10, marginTop: 12 },
-  aiSyncFooterText: { fontSize: 11, color: '#047857', flex: 1, lineHeight: 15, fontWeight: '500' },
-  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, paddingHorizontal: 4 },
-  sectionHeader: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 1 },
-  editButton: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0' },
-  editButtonText: { fontSize: 12, fontWeight: '700', color: '#059669' },
-  cardGroup: { backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 1, borderColor: '#E6EFE9', marginBottom: 14, overflow: 'hidden' },
-  gridRow: { flexDirection: 'row', paddingVertical: 14, paddingHorizontal: 12 },
-  gridCell: { flex: 1, alignItems: 'center' },
-  gridCellLabel: { fontSize: 11, fontWeight: '600', color: '#94A3B8', marginBottom: 2 },
-  gridCellValue: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-  horizontalLine: { height: 1, backgroundColor: '#F1F5F2', marginHorizontal: 14 },
+  liveText: { fontSize: 10.5, fontWeight: '800', color: '#059669' },
+  aiBody: { fontSize: 12.5, color: '#475569', lineHeight: 19 },
+  aiQuote: { fontWeight: '800', color: '#065F46' },
+  aiFooter: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, backgroundColor: '#F3FAF6', borderRadius: 12, padding: 10, marginTop: 12 },
+  aiFooterText: { fontSize: 11.5, color: '#047857', flex: 1, lineHeight: 16, fontWeight: '600' },
 
-  couponButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#E6EFE9', marginBottom: 10, gap: 12 },
-  couponIconCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
-  couponButtonTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-  couponButtonSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingHorizontal: 4 },
+  sectionLabel: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 1.1 },
+  editPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#ECFDF5', paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999 },
+  editPillText: { fontSize: 12, fontWeight: '800', color: '#059669' },
+  measureGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginBottom: 22 },
+  measureTile: {
+    width: '31.5%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 11,
+    borderWidth: 1,
+    borderColor: HAIRLINE,
+  },
+  measureIcon: { width: 26, height: 26, borderRadius: 9, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  measureLabel: { fontSize: 11, fontWeight: '700', color: '#94A3B8' },
+  measureValue: { fontSize: 17, fontWeight: '900', color: '#0F172A', marginTop: 2, letterSpacing: -0.2 },
+  measureUnit: { fontSize: 11, fontWeight: '700', color: '#64748B' },
 
-  sectionLabel: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 1, marginTop: 6, marginBottom: 8, marginLeft: 4 },
-  feedbackButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#E6EFE9', marginBottom: 14, gap: 12 },
-  feedbackIconCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
-  feedbackButtonTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-  feedbackButtonSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  groupLabel: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 1.1, marginBottom: 8, marginLeft: 4 },
+  group: { backgroundColor: '#FFFFFF', borderRadius: 20, borderWidth: 1, borderColor: HAIRLINE, marginBottom: 20, overflow: 'hidden', ...CARD_SHADOW },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 13 },
+  rowIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' },
+  rowTitle: { fontSize: 14.5, fontWeight: '700', color: '#0F172A' },
+  rowSub: { fontSize: 11.5, color: '#64748B', marginTop: 1, lineHeight: 15 },
+  rowDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#DDE5E1', marginLeft: 60 },
+  stateBadge: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  stateOn: { backgroundColor: '#ECFDF5' },
+  stateOff: { backgroundColor: '#F1F5F9' },
+  stateDot: { width: 8, height: 8, borderRadius: 4 },
 
-  adminCard: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, marginBottom: 16, borderWidth: 1.5, borderColor: '#0F172A', shadowColor: '#0F172A', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3 },
+  adminCard: { backgroundColor: '#0F172A', borderRadius: 22, padding: 16, marginBottom: 20, ...CARD_SHADOW },
   adminCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-  adminTag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0F172A', paddingHorizontal: 8, paddingVertical: 3.5, borderRadius: 8 },
-  adminTagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  adminCardTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A', marginTop: 4 },
-  adminCardSub: { fontSize: 11.5, color: '#64748B', marginTop: 2, marginBottom: 8 },
+  adminTag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#059669', paddingHorizontal: 8, paddingVertical: 3.5, borderRadius: 999 },
+  adminTagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
+  adminCardTitle: { fontSize: 16, fontWeight: '800', color: '#FFFFFF', marginTop: 6 },
+  adminCardSub: { fontSize: 11.5, color: '#94A3B8', marginTop: 2, marginBottom: 6 },
   adminEmptyText: { fontSize: 12, color: '#94A3B8', textAlign: 'center', marginVertical: 12 },
-  adminCouponRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F8FAFC', borderRadius: 14, padding: 12, marginTop: 8, borderWidth: 1, borderColor: '#E2E8F0' },
-  adminCodeText: { fontSize: 14.5, fontWeight: '800', color: '#059669', letterSpacing: 0.5 },
+  adminCouponRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 14, padding: 12, marginTop: 8 },
+  adminCodeText: { fontSize: 14.5, fontWeight: '800', color: '#6EE7B7', letterSpacing: 0.5 },
   statusDot: { width: 7, height: 7, borderRadius: 3.5 },
-  adminDetailSub: { fontSize: 11, color: '#64748B', marginTop: 2 },
-  adminCountBadge: { backgroundColor: '#ECFDF5', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, alignItems: 'center', borderWidth: 1, borderColor: '#A7F3D0' },
-  adminCountNumber: { fontSize: 16, fontWeight: '900', color: '#059669' },
-  adminCountLabel: { fontSize: 9.5, color: '#065F46', fontWeight: '700' },
+  adminDetailSub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
+  adminCountBadge: { backgroundColor: 'rgba(16,185,129,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, alignItems: 'center' },
+  adminCountNumber: { fontSize: 16, fontWeight: '900', color: '#6EE7B7' },
+  adminCountLabel: { fontSize: 9.5, color: '#A7F3D0', fontWeight: '700' },
 
-  logoutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF2F2', borderRadius: 16, paddingVertical: 14, gap: 8, borderWidth: 1, borderColor: '#FEE2E2', marginTop: 4 },
-  logoutButtonText: { fontSize: 14, fontWeight: '800', color: '#DC2626' },
-  deleteButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10, paddingVertical: 10, gap: 6 },
-  deleteButtonText: { fontSize: 12, fontWeight: '600', color: '#94A3B8' },
-  versionFooter: { textAlign: 'center', fontSize: 11, color: '#CBD5E1', fontWeight: '600', marginTop: 18 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'flex-end' },
-  modalCard: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: 22, paddingTop: 20, paddingBottom: Platform.OS === 'ios' ? 40 : 24 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
-  feedbackModalSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
-  couponTextInput: { textAlign: 'center', fontSize: 16, letterSpacing: 2, fontWeight: '800', color: '#059669' },
+  logoutRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 13 },
+  logoutText: { fontSize: 14.5, fontWeight: '800', color: '#DC2626' },
+  deleteButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 8, gap: 6, marginTop: -6 },
+  deleteButtonText: { fontSize: 12, fontWeight: '600', color: '#94A3B8', textAlign: 'center' },
+  versionFooter: { textAlign: 'center', fontSize: 11, color: '#B6C2BD', fontWeight: '600', marginTop: 16, letterSpacing: 0.3 },
+
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(6, 30, 23, 0.5)', justifyContent: 'flex-end' },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 22,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 40 : 24,
+  },
+  modalGrabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: '#E2E8F0', marginBottom: 14 },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A', letterSpacing: -0.2 },
+  modalClose: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
   inputRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
-  inputLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 5 },
-  modalInput: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, fontWeight: '600', color: '#0F172A' },
-  saveBtn: { backgroundColor: '#059669', borderRadius: 16, paddingVertical: 14, alignItems: 'center' },
-  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  inputLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 6, marginLeft: 2 },
+  modalInput: {
+    backgroundColor: '#F6FAF8',
+    borderWidth: 1,
+    borderColor: '#DDE8E2',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 12 : 9,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  saveBtn: { borderRadius: 16, paddingVertical: 15, alignItems: 'center', marginTop: 4 },
+  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', letterSpacing: 0.2 },
 });
 
 export default ProfileScreen;

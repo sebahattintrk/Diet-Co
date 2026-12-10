@@ -4,7 +4,7 @@
 //  - Paketler ürün kimliğine göre birebir eşlenir (dietco_plus_monthly / dietco_pro_monthly).
 //  - Satın alma / geri yükleme / müşteri bilgisi güncellemesi sonrası backend
 //    POST /api/subscription/sync çağrılır; backend tier'ı RevenueCat'ten doğrular.
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import Purchases, {
   CustomerInfo,
   LOG_LEVEL,
@@ -192,7 +192,44 @@ export async function restorePurchases() {
   return { customerInfo, storeTier: resolveTierFromCustomerInfo(customerInfo) };
 }
 
-// App Store Connect "Offer Codes" (kupon yerine Apple'ın resmi teklif kodu ekranı)
+// ── Teklif kodları (App Store Connect "Offer Codes" / Google Play promosyon kodları) ──
+// Kod uygulama içinde girilir, kullanım Apple/Google'ın resmi ekranında tamamlanır
+// (App Store 3.1.1: uygulamaya özel kupon ile dijital içerik açılmaz).
+// Not: Purchases.presentCodeRedemptionSheet() açık bir RN Modal (paywall) üzerindeyken
+// iOS'ta sessizce hiçbir şey göstermiyordu; resmi kullanım bağlantısı her durumda açılır.
+export const APP_STORE_APP_ID = '6811011668';
+const ANDROID_PACKAGE = 'com.dietco.app';
+
+export function normalizeOfferCode(raw: string): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 64);
+}
+
+export function offerCodeRedeemUrl(code: string): string {
+  const c = encodeURIComponent(normalizeOfferCode(code));
+  if (Platform.OS === 'android') {
+    return c
+      ? `https://play.google.com/redeem?code=${c}`
+      : `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
+  }
+  return `https://apps.apple.com/redeem?ctx=offercodes&id=${APP_STORE_APP_ID}${c ? `&code=${c}` : ''}`;
+}
+
+/** Kodu Apple/Google'ın resmi kullanım ekranında açar. Açılamazsa false döner. */
+export async function redeemOfferCode(code: string): Promise<boolean> {
+  try {
+    await Linking.openURL(offerCodeRedeemUrl(code));
+    return true;
+  } catch (_) {
+    // Bağlantı açılamazsa iOS'un yerel ekranını dene
+    if (Platform.OS !== 'ios') return false;
+    return presentOfferCodeSheet();
+  }
+}
+
+// iOS yerel teklif kodu ekranı (yalnızca üstte açık modal yokken görünür)
 export async function presentOfferCodeSheet(): Promise<boolean> {
   if (Platform.OS !== 'ios') return false;
   const ok = await configurePurchases();
@@ -205,6 +242,21 @@ export async function presentOfferCodeSheet(): Promise<boolean> {
   }
 }
 
+/**
+ * Kod mağazada kullanıldıktan sonra uygulamaya dönülünce çağrılır: RevenueCat önbelleğini
+ * tazeler, yeni işlemi eşitler ve backend'in tier'ı RevenueCat'ten doğrulamasını ister.
+ */
+export async function refreshAfterOfferCode(): Promise<SyncResult> {
+  try {
+    if (await configurePurchases()) {
+      await ensureIdentified();
+      await Purchases.invalidateCustomerInfoCache().catch(() => {});
+      await Purchases.syncPurchases().catch(() => {});
+    }
+  } catch (_) {}
+  return syncSubscriptionWithBackend();
+}
+
 export async function openManageSubscriptions(): Promise<void> {
   const ok = await configurePurchases();
   if (ok) {
@@ -213,7 +265,6 @@ export async function openManageSubscriptions(): Promise<void> {
       return;
     } catch (_) {}
   }
-  const { Linking } = require('react-native');
   await Linking.openURL('https://apps.apple.com/account/subscriptions');
 }
 

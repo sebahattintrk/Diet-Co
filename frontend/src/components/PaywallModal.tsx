@@ -2,7 +2,7 @@
 // DietCo Plus (dietco_plus_monthly · günde 15 sohbet) ve Pro (dietco_pro_monthly · günde 30 sohbet).
 // Satın alma/geri yükleme RevenueCat üzerinden yapılır; Plus/Pro yetkisi istemcide DEĞİL,
 // backend'in RevenueCat doğrulamasıyla (POST /api/subscription/sync) verilir.
-// App Store 3.1.1 gereği uygulamaya özel kupon alanı kaldırıldı; yerine Apple Teklif Kodu ekranı.
+// App Store 3.1.1: kod uygulama içinde girilir, kullanım Apple'ın resmi teklif kodu ekranında tamamlanır.
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Modal,
@@ -25,12 +25,13 @@ import { useTranslation } from 'react-i18next';
 import { useUserStore, SubscriptionTier } from '@/store/userStore';
 import {
   loadTierPackages,
-  presentOfferCodeSheet,
   purchaseTier,
   restorePurchases,
   syncSubscriptionWithBackend,
 } from '@/services/subscription';
 import { LEGAL_URLS } from '@/constants/legal';
+import { OfferCodeRedeem } from '@/components/OfferCodeRedeem';
+import type { SyncResult } from '@/services/subscription';
 
 interface PaywallModalProps {
   visible: boolean;
@@ -59,7 +60,6 @@ const COPY = {
     f3Desc: 'Elindeki malzemeleri yaz; sağlık durumun, alerjilerin ve sevmediğin besinler dikkate alınarak uyarlansın.',
     buyPlus: (p: string) => `Plus'a Geç (${p})`,
     buyPro: (p: string) => `Pro'ya Geç (${p})`,
-    offerCode: 'Teklif Kodunu Kullan',
     autoRenew:
       'Abonelik, mevcut dönem bitmeden en az 24 saat önce iptal edilmedikçe her ay aynı ücretle otomatik yenilenir. Ödeme, satın alma onayıyla Apple Kimliği hesabından tahsil edilir. Aboneliğini App Store hesap ayarlarından yönetebilir ve iptal edebilirsin.',
     terms: 'Kullanım Koşulları (EULA)',
@@ -102,7 +102,6 @@ const COPY = {
     f3Desc: 'List what you have; meals respect your health conditions, allergies and disliked foods.',
     buyPlus: (p: string) => `Get Plus (${p})`,
     buyPro: (p: string) => `Get Pro (${p})`,
-    offerCode: 'Redeem Offer Code',
     autoRenew:
       'Subscription renews automatically every month at the same price unless cancelled at least 24 hours before the end of the current period. Payment is charged to your Apple ID at confirmation of purchase. Manage or cancel anytime in your App Store account settings.',
     terms: 'Terms of Use (EULA)',
@@ -238,15 +237,16 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
     }
   };
 
-  const handleOfferCode = async () => {
-    const opened = await presentOfferCodeSheet();
-    if (opened) {
-      // Kod kullanımı tamamlandığında RevenueCat müşteri bilgisi güncellenir → App.tsx dinleyicisi senkronize eder
+  // Teklif kodu mağazada kullanılıp uygulamaya dönülünce: sunucuda doğrulanmış sonucu uygula
+  const handleOfferRedeemed = async (result: SyncResult) => {
+    if (result.user) await setUser(result.user);
+    if (result.verified && (result.tier === 'plus' || result.tier === 'pro')) {
+      const tier = result.tier;
+      // Başarı mesajı görünsün, ardından paywall kapansın
       setTimeout(() => {
-        syncSubscriptionWithBackend().then((r) => {
-          if (r.user) setUser(r.user);
-        });
-      }, 4000);
+        onSuccess?.(tier);
+        onClose();
+      }, 1800);
     }
   };
 
@@ -272,7 +272,7 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false} keyboardShouldPersistTaps="handled">
             <View style={styles.badge}>
               <Ionicons name="sparkles" size={14} color="#059669" />
               <Text style={styles.badgeText}>{c.badge}</Text>
@@ -355,14 +355,9 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
               )}
             </TouchableOpacity>
 
-            {Platform.OS === 'ios' && (
-              <View style={styles.couponSectionWrapper}>
-                <TouchableOpacity onPress={handleOfferCode} style={styles.openCouponBtn} activeOpacity={0.7}>
-                  <Ionicons name="gift-outline" size={15} color="#059669" />
-                  <Text style={styles.openCouponText}>{c.offerCode}</Text>
-                </TouchableOpacity>
-              </View>
-            )}
+            <View style={styles.couponSectionWrapper}>
+              <OfferCodeRedeem variant="link" onRedeemed={handleOfferRedeemed} />
+            </View>
 
             <Text style={styles.guaranteeText}>{c.autoRenew}</Text>
 
@@ -478,8 +473,6 @@ const styles = StyleSheet.create({
   buyBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
 
   couponSectionWrapper: { marginTop: 12, alignItems: 'center', width: '100%' },
-  openCouponBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
-  openCouponText: { fontSize: 12.5, color: '#059669', fontWeight: '700', textDecorationLine: 'underline' },
 
   guaranteeText: { textAlign: 'center', fontSize: 10.5, color: '#9CA3AF', marginTop: 10, lineHeight: 14 },
   legalLinks: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 10 },
