@@ -70,39 +70,48 @@ async function issueCode({ email, purpose, payload = null }) {
   return db.withTransaction(async (client) => {
     // Aynı e-posta için eşzamanlı istekleri sırala
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`email_code:${purpose}:${em}`]);
+    // Süreler JS saatiyle değil PostgreSQL NOW() ile hesaplanır (UTC/İstanbul ve sunucu saati farkı etkilemez)
     const cur = (
-      await client.query('SELECT * FROM email_codes WHERE email = $1 AND purpose = $2 FOR UPDATE', [em, purpose])
+      await client.query(
+        `SELECT id, send_count,
+                EXTRACT(EPOCH FROM (NOW() - last_sent_at))::float AS since_last_sec,
+                EXTRACT(EPOCH FROM (NOW() - window_start))::float AS window_age_sec
+           FROM email_codes WHERE email = $1 AND purpose = $2 FOR UPDATE`,
+        [em, purpose]
+      )
     ).rows[0];
 
     let sendCount = 1;
-    let windowStart = new Date();
+    let keepWindow = false;
     if (cur) {
-      const sinceLast = (Date.now() - new Date(cur.last_sent_at).getTime()) / 1000;
+      const sinceLast = Number(cur.since_last_sec);
       if (sinceLast < RESEND_COOLDOWN_SEC) {
-        return { ok: false, reason: 'cooldown', retryAfter: Math.ceil(RESEND_COOLDOWN_SEC - sinceLast) };
+        return { ok: false, reason: 'cooldown', retryAfter: Math.max(1, Math.ceil(RESEND_COOLDOWN_SEC - sinceLast)) };
       }
-      const windowAgeMs = Date.now() - new Date(cur.window_start).getTime();
-      if (windowAgeMs < 60 * 60 * 1000) {
+      const windowAge = Number(cur.window_age_sec);
+      if (windowAge < 3600) {
         if (cur.send_count >= MAX_SENDS_PER_HOUR) {
-          return { ok: false, reason: 'hourly_limit', retryAfter: Math.ceil((60 * 60 * 1000 - windowAgeMs) / 1000) };
+          return { ok: false, reason: 'hourly_limit', retryAfter: Math.max(1, Math.ceil(3600 - windowAge)) };
         }
         sendCount = cur.send_count + 1;
-        windowStart = cur.window_start;
+        keepWindow = true;
       }
     }
 
+    // Yeni kod: bekleyen kayıt (payload) korunur; yalnızca kod, süre (+10 dk) ve deneme sayacı yenilenir
     const r = await client.query(
       `INSERT INTO email_codes (email, purpose, code_hash, attempts, payload, expires_at, last_sent_at,
                                 send_count, window_start, verified_at, consumed_at)
-       VALUES ($1, $2, $3, 0, $4, NOW() + ($5 || ' minutes')::interval, NOW(), $6, $7, NULL, NULL)
+       VALUES ($1, $2, $3, 0, $4, NOW() + ($5 || ' minutes')::interval, NOW(), $6, NOW(), NULL, NULL)
        ON CONFLICT (email, purpose) DO UPDATE SET
          code_hash = EXCLUDED.code_hash, attempts = 0,
          payload = COALESCE(EXCLUDED.payload, email_codes.payload),
          expires_at = EXCLUDED.expires_at, last_sent_at = NOW(),
-         send_count = EXCLUDED.send_count, window_start = EXCLUDED.window_start,
+         send_count = EXCLUDED.send_count,
+         window_start = CASE WHEN $7::boolean THEN email_codes.window_start ELSE NOW() END,
          verified_at = NULL, consumed_at = NULL
        RETURNING id`,
-      [em, purpose, codeHash, payload ? JSON.stringify(payload) : null, String(CODE_TTL_MIN), sendCount, windowStart]
+      [em, purpose, codeHash, payload ? JSON.stringify(payload) : null, String(CODE_TTL_MIN), sendCount, keepWindow]
     );
     return { ok: true, code, rowId: r.rows[0].id };
   });
@@ -115,13 +124,16 @@ async function issueCode({ email, purpose, payload = null }) {
 async function verifyCode({ email, purpose, code, clientSecret }) {
   if (!PURPOSES.has(purpose)) return { ok: false, reason: 'not_found' };
   const em = normalizeEmail(email);
-  const clean = String(code || '').replace(/\D/g, '');
+  // Boşluk, tire vb. temizlenir; tip farkı (sayı/metin) önemsizdir
+  const clean = String(code ?? '').trim().replace(/\D/g, '');
   if (clean.length !== 6) return { ok: false, reason: 'invalid', attemptsLeft: undefined };
 
   return db.withTransaction(async (client) => {
+    // Satır kilitlenir: aynı anda gelen iki istek sırayla işlenir. Süre kontrolü DB saatiyle.
     const row = (
       await client.query(
-        'SELECT * FROM email_codes WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL FOR UPDATE',
+        `SELECT *, (expires_at <= NOW()) AS is_expired
+           FROM email_codes WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL FOR UPDATE`,
         [em, purpose]
       )
     ).rows[0];
@@ -129,22 +141,27 @@ async function verifyCode({ email, purpose, code, clientSecret }) {
     if (row.payload?.client_hash && !safeEqualHex(row.payload.client_hash, hashClientSecret(clientSecret))) {
       return { ok: false, reason: 'session_mismatch' };
     }
-    if (row.attempts >= MAX_ATTEMPTS) return { ok: false, reason: 'too_many_attempts' };
-    if (new Date(row.expires_at).getTime() <= Date.now()) return { ok: false, reason: 'expired' };
+    const matches = safeEqualHex(row.code_hash, hashCode(purpose, em, clean));
 
-    if (!safeEqualHex(row.code_hash, hashCode(purpose, em, clean))) {
+    // Zaten doğrulanmış (ör. otomatik gönderim + buton ile ÇİFT istek, ya da ağ kesintisinde tekrar):
+    // aynı doğru kod yine başarılı sayılır. Tek kullanımlık olma, kaydın tamamlanmasında (consumed_at) sağlanır.
+    if (row.verified_at && !row.is_expired && matches) return { ok: true, row, alreadyVerified: true };
+
+    if (row.attempts >= MAX_ATTEMPTS) return { ok: false, reason: 'too_many_attempts' };
+    if (row.is_expired) return { ok: false, reason: 'expired' };
+
+    if (!matches) {
       const attempts = row.attempts + 1;
       await client.query('UPDATE email_codes SET attempts = $1 WHERE id = $2', [attempts, row.id]);
       if (attempts >= MAX_ATTEMPTS) return { ok: false, reason: 'too_many_attempts' };
       return { ok: false, reason: 'invalid', attemptsLeft: MAX_ATTEMPTS - attempts };
     }
 
-    // Doğru kod: aynı kod ikinci kez "doğrulanamaz" (code_hash boşaltılır), doğrulama penceresi başlar
+    // Doğru kod: doğrulama penceresi başlar (profil sihirbazı / yeni şifre için 60 dk)
     const upd = await client.query(
-      `UPDATE email_codes SET verified_at = NOW(), code_hash = '', attempts = $1,
-              expires_at = NOW() + ($2 || ' minutes')::interval
-       WHERE id = $3 RETURNING *`,
-      [MAX_ATTEMPTS, String(VERIFIED_WINDOW_MIN), row.id]
+      `UPDATE email_codes SET verified_at = NOW(), expires_at = NOW() + ($1 || ' minutes')::interval
+       WHERE id = $2 RETURNING *`,
+      [String(VERIFIED_WINDOW_MIN), row.id]
     );
     return { ok: true, row: upd.rows[0] };
   });
@@ -165,7 +182,7 @@ async function getVerifiedRow({ id, email, purpose }, client = db) {
 /** Tüketilmemiş bekleyen satır (yeniden gönderim için). */
 async function getPendingRow({ email, purpose }) {
   const r = await db.query(
-    'SELECT * FROM email_codes WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL AND verified_at IS NULL',
+    'SELECT * FROM email_codes WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL',
     [normalizeEmail(email), purpose]
   );
   return r.rows[0] || null;

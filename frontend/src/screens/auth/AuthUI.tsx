@@ -396,6 +396,7 @@ export function OtpInput({
         value={value}
         onChangeText={(txt) => {
           const clean = txt.replace(/\D/g, '').slice(0, length);
+          if (clean === value) return; // iOS kod önerisi aynı değeri iki kez gönderebilir
           onChange(clean);
           if (clean.length === length) onComplete?.(clean);
         }}

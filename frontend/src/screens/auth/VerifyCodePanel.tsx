@@ -1,9 +1,10 @@
 // frontend/src/screens/auth/VerifyCodePanel.tsx
 // 6 haneli e-posta kodu doğrulama adımı (kayıt, eski hesap doğrulama, şifre sıfırlama ortak).
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import { createSubmitGuard } from './submitGuard';
 import { AC, AuthCard, FadeSlide, GradientButton, Notice, OtpInput, StepHeader, TextLink, haptic, useCountdown } from './AuthUI';
 
 export type VerifyResult = { error?: string } | void;
@@ -39,28 +40,38 @@ export function VerifyCodePanel({
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const { left, restart } = useCountdown(initialResendIn);
+  // Senkron kilit: 6. rakamdaki otomatik gönderim, iOS kod önerisinin çift onChangeText'i ve
+  // butona basma aynı anda gelse bile yalnızca TEK doğrulama isteği gider (state güncellemesi gecikmelidir).
+  const guard = useRef(createSubmitGuard()).current;
 
   const submit = async (value = code) => {
-    if (value.length !== 6 || loading) return;
+    const clean = String(value).trim();
+    if (clean.length !== 6 || guard.busy || guard.done) return;
     setLoading(true);
     setError(null);
     setInfo(null);
     try {
-      const res = await onVerify(value);
+      const res = await guard.run(
+        () => onVerify(clean),
+        (r) => !(r && r.error)
+      );
       if (res && res.error) {
         haptic.error();
         setError(res.error);
-        setCode('');
-      } else {
+        setCode(''); // kutular temizlenir, bekleyen kayıt oturumu korunur
+      } else if (guard.done) {
         haptic.success();
       }
+    } catch (_) {
+      setError(t('authFlow.genericError'));
+      setCode('');
     } finally {
       setLoading(false);
     }
   };
 
   const resend = async () => {
-    if (left > 0 || resending) return;
+    if (left > 0 || resending || guard.busy) return;
     haptic.light();
     setResending(true);
     setError(null);
@@ -95,6 +106,7 @@ export function VerifyCodePanel({
         <OtpInput
           value={code}
           onChange={(v) => {
+            if (guard.busy) return;
             setCode(v);
             if (error) setError(null);
           }}

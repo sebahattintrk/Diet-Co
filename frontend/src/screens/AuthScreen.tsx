@@ -715,7 +715,19 @@ const redirectUri = AuthSession.makeRedirectUri({
     setIsLogin(login);
   };
 
+  // Çift gönderim kilidi (klavye "Git" + buton aynı anda): yalnızca tek istek gider
+  const submittingRef = useRef(false);
   const handleInitialAuth = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      await handleInitialAuthInner();
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
+  const handleInitialAuthInner = async () => {
     setFormError(null);
     if (!normalizedEmail || !password) {
       setFormError(t('auth.missingEmailPass'));
