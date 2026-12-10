@@ -31,13 +31,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { useTranslation } from 'react-i18next';
 
-import { useUserStore } from '@/store/userStore';
+import { useUserStore, resolveSubscriptionTier, SubscriptionTier } from '@/store/userStore';
 import { useChat, type ChatMessage } from '@/api/queries';
 import { PaywallModal } from '@/components/PaywallModal';
 import { api } from '@/api/client';
 import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 
 const { width, height } = Dimensions.get('window');
+const MAX_TURNS_PER_CHAT = 10;
 
 const CHAT_TR = {
   chat: {
@@ -49,18 +50,21 @@ const CHAT_TR = {
     cancel: 'Vazgeç',
     delete: 'Sil',
     upgradeSuccessTitle: 'Tebrikler! 🎉',
-    upgradeSuccessDesc: 'DietCo PRO aktif edildi. Tüm koçluk özellikleri sınırsız!',
+    upgradeSuccessDesc: 'DietCo {{plan}} aktif edildi. Tüm koçluk özellikleri hazır!',
     errorTitle: 'Hata',
     upgradeErrorDesc: 'Üyelik yükseltilemedi: {{error}}',
     fallbackReply: 'Mesajını aldım ama şu an cevap oluşturamadım. Lütfen tekrar dener misin?',
     defaultMealName: 'Öğün',
     networkErrorReply:
       'Bağlantı sorunu yüzünden mesajın ulaşmadı, bu yüzden hiçbir şey kaydedilmedi. Bağlantını kontrol edip tekrar dener misin, {{name}}?',
-    upgradeProBtn: "PRO'ya Geç",
+    upgradeProBtn: 'Yükselt',
     newBtn: 'Yeni',
-    bannerTitle: "DietCo PRO'ya Geç",
-    bannerSub: 'Sınırsız koçluk ve analiz için kilidi aç!',
+    bannerTitle: 'DietCo Plus & Pro’ya Geç',
+    bannerSub: 'Günde 30 mesaja kadar AI koçluk ve analizin kilidini aç!',
     bannerInspect: 'İncele',
+    maxTurnsTitle: 'Sohbet Limiti Doldu',
+    maxTurnsDesc: 'Tek bir sohbette en fazla 10 konuşma yapabilirsin. Devam etmek için yeni bir sohbet başlat.',
+    startNewChatBtn: 'Yeni Sohbet Aç',
     heroGreeting: 'Sorabilirsiniz, {{name}}.',
     heroSub: 'Beslenme hedefin, kalori dengesi veya pratik tarifler hakkında konuşalım.',
     thinking: 'Koç hazırlıyor…',
@@ -110,18 +114,21 @@ const CHAT_EN = {
     cancel: 'Cancel',
     delete: 'Delete',
     upgradeSuccessTitle: 'Congrats! 🎉',
-    upgradeSuccessDesc: 'DietCo PRO is now active. All coaching features are unlimited!',
+    upgradeSuccessDesc: 'DietCo {{plan}} is now active. All coaching features are unlocked!',
     errorTitle: 'Error',
     upgradeErrorDesc: 'Could not upgrade membership: {{error}}',
     fallbackReply: "I received your message, but couldn't generate a reply right now. Please try again.",
     defaultMealName: 'Meal',
     networkErrorReply:
       'Your message could not be delivered due to a connection issue, so nothing was logged. Please check your connection and try again, {{name}}?',
-    upgradeProBtn: 'Go PRO',
+    upgradeProBtn: 'Upgrade',
     newBtn: 'New',
-    bannerTitle: 'Upgrade to DietCo PRO',
-    bannerSub: 'Unlock unlimited coaching and smart nutrition analysis!',
+    bannerTitle: 'Upgrade to DietCo Plus & Pro',
+    bannerSub: 'Unlock up to 30 daily AI coaching chats and smart nutrition analysis!',
     bannerInspect: 'Explore',
+    maxTurnsTitle: 'Chat Limit Reached',
+    maxTurnsDesc: 'Each conversation supports up to 10 messages. Start a new chat to continue.',
+    startNewChatBtn: 'Start New Chat',
     heroGreeting: 'Ask away, {{name}}.',
     heroSub: "Let's talk about your nutrition goals, calorie balance, or quick recipes.",
     thinking: 'Coach is thinking…',
@@ -419,7 +426,7 @@ export function ChatScreen() {
   const user = useUserStore((s: any) => s.user);
   const setUser = useUserStore((s: any) => s.setUser);
   const userId = useUserStore((s: any) => Number(s.user?.id) || 1);
-  const setPremium = useUserStore((s: any) => s.setPremium);
+  const setSubscriptionTier = useUserStore((s: any) => s.setSubscriptionTier);
   const chat = useChat(userId);
   const queryClient = useQueryClient();
 
@@ -433,13 +440,15 @@ export function ChatScreen() {
     await changeAppLanguage(lang);
   };
 
-  const isPro = !!user?.is_premium;
+  const userTier: SubscriptionTier = resolveSubscriptionTier(user);
+  const isPaidMember = userTier === 'plus' || userTier === 'pro';
 
   const SESSIONS_STORAGE_KEY = `@fitintel_chat_sessions_${userId}`;
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
   const [paywallVisible, setPaywallVisible] = useState(false);
+  const [paywallInitialTier, setPaywallInitialTier] = useState<'plus' | 'pro'>('pro');
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -488,6 +497,10 @@ export function ChatScreen() {
   }, [sessions, activeSessionId]);
 
   const messages = currentSession ? currentSession.messages : [];
+  const userTurnCount = useMemo(
+    () => messages.filter((m) => m.role === 'user').length,
+    [messages]
+  );
 
   useEffect(() => {
     (async () => {
@@ -559,16 +572,25 @@ export function ChatScreen() {
     requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
   }, [messages.length, chat?.isPending, isSending]);
 
-  const handleUpgradeSuccess = async () => {
+  const handleUpgradeSuccess = async (tier?: SubscriptionTier) => {
+    const resolved: 'plus' | 'pro' = tier === 'plus' ? 'plus' : 'pro';
     try {
-      await api.post('/api/auth/upgrade', { userId, language: currentLang });
-      if (typeof setPremium === 'function') {
-        await setPremium();
+      await api.post(`/api/premium/upgrade/${userId}`, { tier: resolved });
+      if (typeof setSubscriptionTier === 'function') {
+        await setSubscriptionTier(resolved);
       }
       useUserStore.setState((prev: any) => ({
-        user: { ...prev.user, is_premium: true },
+        user: {
+          ...prev.user,
+          subscription_tier: resolved,
+          is_premium: true,
+          isPro: resolved === 'pro',
+        },
       }));
-      Alert.alert(t('chat.upgradeSuccessTitle'), t('chat.upgradeSuccessDesc'));
+      Alert.alert(
+        t('chat.upgradeSuccessTitle'),
+        t('chat.upgradeSuccessDesc', { plan: resolved === 'plus' ? 'Plus' : 'Pro' })
+      );
     } catch (e: any) {
       Alert.alert(
         t('chat.errorTitle'),
@@ -580,6 +602,15 @@ export function ChatScreen() {
   const send = async (text?: string) => {
     const content = (text ?? draft).trim();
     if (!content || isSending) return;
+
+    // Bir sohbette maksimum 10 konuşma sınırı
+    if (userTurnCount >= MAX_TURNS_PER_CHAT) {
+      Alert.alert(t('chat.maxTurnsTitle'), t('chat.maxTurnsDesc'), [
+        { text: t('chat.cancel'), style: 'cancel' },
+        { text: t('chat.startNewChatBtn'), onPress: startNewChat },
+      ]);
+      return;
+    }
 
     try {
       Haptics?.impactAsync?.(Haptics.ImpactFeedbackStyle.Medium);
@@ -609,7 +640,7 @@ export function ChatScreen() {
         {
           message: content,
           userId,
-          history: currentMsgs.slice(-4),
+          history: currentMsgs.slice(-10),
           language: currentLang,
         },
         {
@@ -682,10 +713,13 @@ export function ChatScreen() {
     } catch (err: any) {
       const status = err?.response?.status;
       const errCode = err?.response?.data?.code;
+      const errMsg = err?.response?.data?.error;
 
       if (
         status === 429 ||
         errCode === 'DAILY_LIMIT_REACHED' ||
+        errCode === 'PLUS_LIMIT_REACHED' ||
+        errCode === 'PRO_LIMIT_REACHED' ||
         status === 403 ||
         errCode === 'TRIAL_EXPIRED' ||
         errCode === 'LIMIT_REACHED'
@@ -699,7 +733,12 @@ export function ChatScreen() {
           Haptics?.notificationAsync?.(Haptics.NotificationFeedbackType.Warning);
         } catch (_) {}
 
-        setPaywallVisible(true);
+        if (errCode === 'PRO_LIMIT_REACHED') {
+          Alert.alert('Günlük Limit Doldu', errMsg || 'Bugünkü 30 DietCo Pro hakkınızı doldurdunuz.');
+        } else {
+          setPaywallInitialTier(errCode === 'PLUS_LIMIT_REACHED' ? 'pro' : 'plus');
+          setPaywallVisible(true);
+        }
         return;
       }
 
@@ -730,41 +769,34 @@ export function ChatScreen() {
       <DynamicAmbientBackground />
 
       <SafeAreaView style={{ flex: 1 }} edges={['top']}>
-        {/* Header */}
+        {/* Header — Dengeli ve Sade Yerleşim */}
         <View style={styles.headerShadowWrap} onLayout={onHeaderLayout}>
           <BlurView intensity={55} tint="light" style={styles.headerGlass}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={styles.headerLeftGroup}>
               <Pressable
                 onPress={() => setHistoryModalVisible(true)}
                 hitSlop={12}
                 style={styles.headerCircleBtn}
               >
-                <Ionicons name="menu" size={22} color="#0F172A" />
+                <Ionicons name="menu" size={20} color="#0F172A" />
               </Pressable>
 
               <View style={styles.modelBadgeGlass}>
                 <View style={styles.onlinePulsingDot} />
-                <Text style={styles.modelBadgeText}>DietCo AI</Text>
-                {isPro && (
+                <Text style={styles.modelBadgeText} numberOfLines={1}>
+                  DietCo AI
+                </Text>
+                {isPaidMember && (
                   <View style={styles.proMiniPill}>
-                    <Text style={styles.proMiniText}>PRO</Text>
+                    <Text style={styles.proMiniText}>
+                      {userTier === 'plus' ? 'PLUS' : 'PRO'}
+                    </Text>
                   </View>
                 )}
               </View>
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              {!isPro && (
-                <TouchableOpacity
-                  onPress={() => setPaywallVisible(true)}
-                  style={styles.headerProCtaBtn}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="sparkles" size={12} color="#FFFFFF" />
-                  <Text style={styles.headerProCtaText}>{t('chat.upgradeProBtn')}</Text>
-                </TouchableOpacity>
-              )}
-
+            <View style={styles.headerRightGroup}>
               <View style={styles.langPill}>
                 {(
                   [
@@ -792,16 +824,8 @@ export function ChatScreen() {
                 hitSlop={10}
                 style={styles.newChatGlassBtn}
               >
-                <Ionicons name="add" size={18} color="#059669" />
+                <Ionicons name="add" size={16} color="#059669" />
                 <Text style={styles.newChatGlassText}>{t('chat.newBtn')}</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => navigation.navigate('Profile')}
-                hitSlop={10}
-                style={styles.avatarGlow}
-              >
-                <Text style={styles.avatarText}>{firstName.charAt(0)}</Text>
               </Pressable>
             </View>
           </BlurView>
@@ -813,11 +837,14 @@ export function ChatScreen() {
           />
         </View>
 
-        {/* 🌟 PRO OLMAYAN KULLANICILAR İÇİN PROMOSYON BANNER'I */}
-        {!isPro && (
+        {/* Plus veya Pro üye olmayan kullanıcılar için promosyon banner'ı */}
+        {!isPaidMember && (
           <View style={styles.upgradeBannerWrapper}>
             <TouchableOpacity
-              onPress={() => setPaywallVisible(true)}
+              onPress={() => {
+                setPaywallInitialTier('pro');
+                setPaywallVisible(true);
+              }}
               activeOpacity={0.88}
             >
               <LinearGradient
@@ -1009,6 +1036,7 @@ export function ChatScreen() {
 
         <PaywallModal
           visible={paywallVisible}
+          initialTier={paywallInitialTier}
           onClose={() => setPaywallVisible(false)}
           onSuccess={handleUpgradeSuccess}
         />
@@ -1250,16 +1278,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     backgroundColor: 'rgba(255,255,255,0.72)',
     overflow: 'hidden',
   },
+  headerLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  headerRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
   headerAccentLine: { height: 1.5, width: '100%' },
   headerCircleBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: 'rgba(248, 250, 252, 0.9)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1270,9 +1310,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(248, 250, 252, 0.9)',
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     gap: 6,
@@ -1316,21 +1356,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#F1F5F9',
-    borderRadius: 12,
-    padding: 2,
+    borderRadius: 14,
+    padding: 2.5,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   langBtn: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 10,
+    borderRadius: 11,
   },
   langBtnActive: {
     backgroundColor: '#ECFDF5',
   },
   langBtnText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '700',
     color: '#64748B',
   },
@@ -1343,8 +1383,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#ECFDF5',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#A7F3D0',

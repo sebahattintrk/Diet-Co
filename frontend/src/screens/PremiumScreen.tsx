@@ -19,7 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 
 import { colors } from '@/theme/colors';
-import { useUserStore } from '@/store/userStore';
+import { useUserStore, resolveSubscriptionTier } from '@/store/userStore';
 import { Card } from '@/components/Card';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Loader } from '@/components/Loader';
@@ -44,12 +44,13 @@ import {
 
 const PREMIUM_TR = {
   premium: {
-    screenTitle: 'Premium Otomasyonlar',
-    badge: 'PREMIUM',
+    screenTitle: 'Plus & Pro Otomasyonlar',
+    badge: 'PRO',
+    plusBadge: 'PLUS',
     intro: 'Sistem verilerine bakıp planını otomatik ayarlar. Sen sormadan, koç gibi.',
     sectionPlanAdj: '⚙️ Plan Ayarı Önerisi',
     planAdjError: 'Şu an öneri alınamadı. Yenilemek için aşağıya çek.',
-    sectionWeeklyReport: '📊 Haftalık Rapor',
+    sectionWeeklyReport: '📊 Haftalık Rapor (Pro)',
     weeklyReportError: 'Rapor şu an üretilemedi.',
     sectionEatingOut: '🍽️ Dışarıda Ne Yiyeyim?',
     eatingOutSub: 'Mekan tipini seç, kalan kalorine göre sipariş öner.',
@@ -65,8 +66,10 @@ const PREMIUM_TR = {
     crisisActionLabel: 'AKSİYON',
     crisisFoodLabel: 'SOMUT ÖNERİ',
     crisisRemaining: 'Kalan: ~{{kcal}} kcal · {{protein}} g protein',
-    sectionGoalSim: '🎯 Hedef Simülasyonu',
+    sectionGoalSim: '🎯 Hedef Simülasyonu (Pro)',
     goalSimSub: 'Mevcut hızınla hedefe ne zaman ulaşırsın?',
+    proOnlyCardTitle: 'DietCo Pro ile Açılır',
+    proOnlyCardBody: 'Bu gelişmiş analiz modülü yalnızca DietCo Pro (₺359,99/ay) üyelerine özeldir.',
     sectionRationale: '📖 Plan Neden Böyle?',
     rationaleSummaryFallback: 'Kalori ve makro hedeflerinin neden öyle olduğunu adım adım gör.',
     sectionMealPhoto: '📸 Fotoğraflı Öğün Tahmini',
@@ -141,12 +144,13 @@ const PREMIUM_TR = {
 
 const PREMIUM_EN = {
   premium: {
-    screenTitle: 'Premium Automations',
-    badge: 'PREMIUM',
+    screenTitle: 'Plus & Pro Automations',
+    badge: 'PRO',
+    plusBadge: 'PLUS',
     intro: 'Analyzes your data and auto-tunes your plan proactively—just like a real coach.',
     sectionPlanAdj: '⚙️ Plan Adjustment Suggestion',
     planAdjError: 'Could not load suggestion right now. Pull down to refresh.',
-    sectionWeeklyReport: '📊 Weekly Report',
+    sectionWeeklyReport: '📊 Weekly Report (Pro)',
     weeklyReportError: 'Could not generate report right now.',
     sectionEatingOut: '🍽️ What Should I Eat Out?',
     eatingOutSub: 'Pick a venue type to get order recommendations matching your remaining calories.',
@@ -162,8 +166,10 @@ const PREMIUM_EN = {
     crisisActionLabel: 'ACTION',
     crisisFoodLabel: 'CONCRETE SUGGESTION',
     crisisRemaining: 'Remaining: ~{{kcal}} kcal · {{protein}} g protein',
-    sectionGoalSim: '🎯 Goal Simulation',
+    sectionGoalSim: '🎯 Goal Simulation (Pro)',
     goalSimSub: 'When will you reach your goal at your current pace?',
+    proOnlyCardTitle: 'Unlocked with DietCo Pro',
+    proOnlyCardBody: 'This advanced analytics module is exclusive to DietCo Pro (₺359.99/mo) members.',
     sectionRationale: '📖 Why Is My Plan Like This?',
     rationaleSummaryFallback: 'See step by step how your calorie and macro targets were calculated.',
     sectionMealPhoto: '📸 Photo Meal Estimator',
@@ -255,7 +261,10 @@ export function PremiumScreen() {
   const currentLang: AppLanguage = i18nInstance.language?.startsWith('en') ? 'en' : 'tr';
 
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const user = useUserStore((s) => s.user);
   const userId = useUserStore((s) => s.userId);
+  const tier = resolveSubscriptionTier(user);
+  const isPlusOnly = tier === 'plus';
 
   const planAdj = usePlanAdjustment(userId);
   const apply = useApplyPlanAdjustment(userId);
@@ -287,7 +296,9 @@ export function PremiumScreen() {
 
   const refresh = () => {
     planAdj.refetch();
-    report.refetch();
+    if (!isPlusOnly) {
+      report.refetch();
+    }
   };
 
   const onApply = (adj: PlanAdjustment) => {
@@ -330,20 +341,22 @@ export function PremiumScreen() {
               paddingHorizontal: 8,
               paddingVertical: 2,
               borderRadius: 999,
-              backgroundColor: 'rgba(245,158,11,0.15)',
+              backgroundColor: isPlusOnly
+                ? 'rgba(16,185,129,0.15)'
+                : 'rgba(245,158,11,0.15)',
               borderWidth: 1,
-              borderColor: colors.warning,
+              borderColor: isPlusOnly ? colors.success : colors.warning,
             }}
           >
             <Text
               style={{
-                color: colors.warning,
+                color: isPlusOnly ? colors.success : colors.warning,
                 fontSize: 9,
                 fontWeight: '800',
                 letterSpacing: 0.8,
               }}
             >
-              {t('premium.badge')}
+              {isPlusOnly ? t('premium.plusBadge') : t('premium.badge')}
             </Text>
           </View>
         </View>
@@ -356,7 +369,7 @@ export function PremiumScreen() {
           <RefreshControl
             refreshing={
               (planAdj.isFetching && !planAdj.isLoading) ||
-              (report.isFetching && !report.isLoading)
+              (!isPlusOnly && report.isFetching && !report.isLoading)
             }
             onRefresh={refresh}
             tintColor={colors.textLow}
@@ -389,11 +402,20 @@ export function PremiumScreen() {
           <PlanAdjustmentCard adj={planAdj.data} onApply={onApply} applying={apply.isPending} />
         ) : null}
 
-        {/* 2) Weekly report */}
+        {/* 2) Weekly report (PRO) */}
         <Text className="text-textHi text-base font-semibold mt-7 mb-3">
           {t('premium.sectionWeeklyReport')}
         </Text>
-        {report.isLoading ? (
+        {isPlusOnly ? (
+          <Card>
+            <Text className="text-textHi text-sm font-bold mb-1">
+              {t('premium.proOnlyCardTitle')}
+            </Text>
+            <Text className="text-textMid text-xs" style={{ lineHeight: 17 }}>
+              {t('premium.proOnlyCardBody')}
+            </Text>
+          </Card>
+        ) : report.isLoading ? (
           <Loader />
         ) : report.isError ? (
           <Card>
@@ -403,7 +425,7 @@ export function PremiumScreen() {
           <WeeklyReportCard report={report.data} currentLang={currentLang} />
         ) : null}
 
-        {/* 3) Eating out — premium */}
+        {/* 3) Eating out — Plus & Pro */}
         <Text className="text-textHi text-base font-semibold mt-7 mb-1">
           {t('premium.sectionEatingOut')}
         </Text>
@@ -487,14 +509,23 @@ export function PremiumScreen() {
           </View>
         ) : null}
 
-        {/* 5) Goal Simulation */}
+        {/* 5) Goal Simulation (PRO) */}
         <Text className="text-textHi text-base font-semibold mt-7 mb-1">
           {t('premium.sectionGoalSim')}
         </Text>
         <Text style={{ color: colors.textLow, fontSize: 12, marginBottom: 12 }}>
           {t('premium.goalSimSub')}
         </Text>
-        {goalSim.isLoading ? (
+        {isPlusOnly ? (
+          <Card>
+            <Text className="text-textHi text-sm font-bold mb-1">
+              {t('premium.proOnlyCardTitle')}
+            </Text>
+            <Text className="text-textMid text-xs" style={{ lineHeight: 17 }}>
+              {t('premium.proOnlyCardBody')}
+            </Text>
+          </Card>
+        ) : goalSim.isLoading ? (
           <Loader />
         ) : goalSim.data ? (
           <GoalSimulationCard

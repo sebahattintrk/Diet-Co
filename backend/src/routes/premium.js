@@ -1,5 +1,5 @@
-// Premium automation endpoints.
-// All require user.is_premium = TRUE (returns 402 otherwise).
+// Premium & Plus automation endpoints.
+// Plus (179.99 TL/mo, 15 daily chats) & Pro (359.99 TL/mo, 30 daily chats).
 
 const router = require('express').Router();
 const db = require('../db');
@@ -13,7 +13,51 @@ const { buildCrisisResponse } = require('../services/crisisMode');
 
 const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
 
+const SUBSCRIPTION_PLANS = {
+  plus: {
+    id: 'plus',
+    name: 'DietCo Plus',
+    priceTry: 179.99,
+    currency: 'TRY',
+    period: 'monthly',
+    dailyChatLimit: 15,
+    maxTurnsPerChat: 10,
+  },
+  pro: {
+    id: 'pro',
+    name: 'DietCo Pro',
+    priceTry: 359.99,
+    currency: 'TRY',
+    period: 'monthly',
+    dailyChatLimit: 30,
+    maxTurnsPerChat: 10,
+  },
+};
+
+let tierColumnReady = false;
+async function ensureTierColumn() {
+  if (tierColumnReady) return;
+  try {
+    await db.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_tier VARCHAR(20) DEFAULT 'free'`
+    );
+    await db.query(
+      `UPDATE users SET subscription_tier = 'pro' WHERE is_premium = TRUE AND (subscription_tier IS NULL OR subscription_tier = 'free')`
+    );
+  } catch (_) {}
+  tierColumnReady = true;
+}
+
+function resolveUserTier(user) {
+  if (!user) return 'free';
+  const raw = String(user.subscription_tier || '').toLowerCase();
+  if (raw === 'pro') return 'pro';
+  if (raw === 'plus') return 'plus';
+  return user.is_premium ? 'pro' : 'free';
+}
+
 async function loadUser(userId) {
+  await ensureTierColumn();
   const r = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
   return r.rows[0] || null;
 }
@@ -29,17 +73,78 @@ async function loadLast7(userId) {
   return r.rows;
 }
 
-function premiumGuard(user, res) {
-  if (!user) { res.status(404).json({ error: 'user_not_found' }); return false; }
-  if (!user.is_premium) {
+function paidGuard(user, res) {
+  if (!user) {
+    res.status(404).json({ error: 'user_not_found' });
+    return false;
+  }
+  const tier = resolveUserTier(user);
+  if (tier !== 'plus' && tier !== 'pro') {
     res.status(402).json({
       error: 'premium_required',
-      message: 'Bu özellik premium kullanıcılara açıktır.',
+      message: 'Bu özellik DietCo Plus veya Pro üyelerine açıktır.',
     });
     return false;
   }
   return true;
 }
+
+function proOnlyGuard(user, res) {
+  if (!user) {
+    res.status(404).json({ error: 'user_not_found' });
+    return false;
+  }
+  const tier = resolveUserTier(user);
+  if (tier !== 'pro') {
+    res.status(402).json({
+      error: 'pro_required',
+      message: 'Bu gelişmiş analiz özelliği DietCo Pro üyelerine özeldir.',
+    });
+    return false;
+  }
+  return true;
+}
+
+// GET /premium/plans — Plus & Pro paket detayları
+router.get('/plans', (_req, res) => {
+  res.json({
+    plans: [SUBSCRIPTION_PLANS.plus, SUBSCRIPTION_PLANS.pro],
+  });
+});
+
+// POST /premium/upgrade/:userId — body: { tier: 'plus' | 'pro' }
+router.post('/upgrade/:userId', async (req, res, next) => {
+  try {
+    const userId = Number(req.params.userId);
+    if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
+
+    const requestedTier = String(req.body?.tier || 'pro').toLowerCase();
+    const tier = requestedTier === 'plus' ? 'plus' : 'pro';
+
+    await ensureTierColumn();
+    const r = await db.query(
+      `UPDATE users
+          SET is_premium = TRUE,
+              subscription_tier = $1
+        WHERE id = $2
+        RETURNING *`,
+      [tier, userId]
+    );
+
+    if (r.rows.length === 0) {
+      return res.status(404).json({ error: 'user_not_found' });
+    }
+
+    res.json({
+      ok: true,
+      tier,
+      plan: SUBSCRIPTION_PLANS[tier],
+      user: r.rows[0],
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // GET /premium/plan-adjustment/:userId
 router.get('/plan-adjustment/:userId', async (req, res, next) => {
@@ -47,7 +152,7 @@ router.get('/plan-adjustment/:userId', async (req, res, next) => {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
     const last7 = await loadLast7(userId);
     res.json(computePlanAdjustment(user, last7));
   } catch (err) { next(err); }
@@ -61,7 +166,7 @@ router.post('/plan-adjustment/:userId/apply', async (req, res, next) => {
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
 
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
 
     const { calorie_target, protein_target } = req.body || {};
     if (!Number.isFinite(Number(calorie_target)) || !Number.isFinite(Number(protein_target))) {
@@ -96,7 +201,7 @@ router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
     if (!SLOTS.includes(slot))  return res.status(400).json({ error: 'invalid_slot' });
 
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
 
     const planR = await db.query(
       `SELECT ${slot}_snapshot AS snap FROM meal_plans
@@ -142,7 +247,7 @@ router.post('/meal-swap/:userId/:slot/apply', async (req, res, next) => {
     if (!SLOTS.includes(slot))  return res.status(400).json({ error: 'invalid_slot' });
 
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
 
     const meal = req.body?.meal;
     if (!meal || !meal.name) return res.status(400).json({ error: 'meal_required' });
@@ -192,7 +297,7 @@ router.post('/eating-out/:userId', async (req, res, next) => {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
 
     const venue = String(req.body?.venue || '');
     if (!venue) return res.status(400).json({ error: 'venue_required' });
@@ -241,18 +346,18 @@ router.get('/plan-rationale/:userId', async (req, res, next) => {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
     res.json(buildPlanRationale(user));
   } catch (err) { next(err); }
 });
 
-// GET /premium/goal-simulation/:userId  — projection at current pace
+// GET /premium/goal-simulation/:userId  — projection at current pace (PRO)
 router.get('/goal-simulation/:userId', async (req, res, next) => {
   try {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!proOnlyGuard(user, res)) return;
 
     const r = await db.query(
       `SELECT log_date, weight_kg FROM daily_logs
@@ -265,13 +370,13 @@ router.get('/goal-simulation/:userId', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /premium/goal-simulation/:userId/target  — set target_weight_kg
+// POST /premium/goal-simulation/:userId/target  — set target_weight_kg (PRO)
 router.post('/goal-simulation/:userId/target', async (req, res, next) => {
   try {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!proOnlyGuard(user, res)) return;
 
     const raw = req.body?.target_weight_kg;
     const n = Number(raw);
@@ -289,7 +394,7 @@ router.post('/crisis/:userId', async (req, res, next) => {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!paidGuard(user, res)) return;
 
     const kind = String(req.body?.kind || '');
     if (!kind) return res.status(400).json({ error: 'kind_required' });
@@ -327,13 +432,13 @@ function sumCompletedFromPlan(plan) {
   return { calories: cal, protein: pro };
 }
 
-// GET /premium/weekly-report/:userId
+// GET /premium/weekly-report/:userId (PRO)
 router.get('/weekly-report/:userId', async (req, res, next) => {
   try {
     const userId = Number(req.params.userId);
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
-    if (!premiumGuard(user, res)) return;
+    if (!proOnlyGuard(user, res)) return;
     const last7 = await loadLast7(userId);
     const report = await buildWeeklyReport(user, last7);
     res.json(report);
