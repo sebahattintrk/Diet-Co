@@ -132,7 +132,9 @@ function rateLimit({ windowMs, max, keyPrefix }) {
   }, Math.max(10_000, windowMs)).unref();
 
   return (req, res, next) => {
-    const ip = (req.headers['x-forwarded-for'] || req.ip || '').toString().split(',')[0].trim();
+    // app.set('trust proxy', 1) sayesinde req.ip, Render proxy'sinin eklediği GERÇEK istemci IP'sidir.
+    // x-forwarded-for'un ilk değeri istemci tarafından sahtelenebilir (hız sınırı atlatılırdı).
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
     const key = `${keyPrefix}:${ip}`;
     const now = Date.now();
     const entry = hits.get(key);

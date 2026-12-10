@@ -48,6 +48,8 @@ const HEALTH_RESTRICTIONS = {
       'arpa', 'cavdar', 'borek', 'pogaca', 'lavas', 'pide', 'irmik', 'yulaf', 'kuskus', 'galeta',
       'wheat', 'bread', 'pasta', 'barley', 'rye', 'couscous', 'oat', 'semolina', 'tortilla',
     ],
+    // Yalnızca bu niteleyiciler yasaklı terimi etkisizleştirir ("glutensiz makarna" güvenli)
+    qualifiers: ['glutensiz'],
     safe: {
       tr: 'Glutensiz ekmek, karabuğday, kinoa, pirinç, patates, glutensiz sertifikalı yulaf.',
       en: 'Gluten-free bread, buckwheat, quinoa, rice, potatoes, certified gluten-free oats.',
@@ -57,6 +59,7 @@ const HEALTH_RESTRICTIONS = {
     title: { tr: 'Laktoz İntoleransı', en: 'Lactose intolerance' },
     triggers: ['laktoz', 'lactose'],
     banned: ['inek sutu', 'sut ', 'kaymak', 'krema', 'dondurma', 'sutlac', 'milk', 'cream', 'ice cream'],
+    qualifiers: ['laktozsuz'],
     safe: {
       tr: 'Laktozsuz süt/yoğurt/peynir, bitkisel sütler.',
       en: 'Lactose-free milk/yogurt/cheese, plant-based milks.',
@@ -66,18 +69,21 @@ const HEALTH_RESTRICTIONS = {
     title: { tr: 'İnsülin Direnci', en: 'Insulin resistance' },
     triggers: ['insulin'],
     banned: ['seker', 'sofra sekeri', 'bal', 'recel', 'pekmez', 'patates kizartmasi', 'meyve suyu', 'kola', 'gazoz', 'sugar', 'honey', 'jam', 'soda', 'juice'],
+    qualifiers: ['sekersiz'],
     safe: { tr: 'Tam tahıllar, lifli sebzeler, baklagiller.', en: 'Whole grains, fibrous vegetables, legumes.' },
   },
   diyabet: {
     title: { tr: 'Diyabet', en: 'Diabetes' },
     triggers: ['diyabet', 'diabet', 'seker hastal'],
     banned: ['seker', 'sofra sekeri', 'serbetli', 'baklava', 'cikolata', 'meyve suyu', 'glikoz surubu', 'bal', 'recel', 'sugar', 'syrup', 'chocolate', 'juice', 'honey', 'jam'],
+    qualifiers: ['sekersiz'],
     safe: { tr: 'Yüksek lifli sebzeler, baklagiller, kompleks karbonhidratlar.', en: 'High-fibre vegetables, legumes, complex carbs.' },
   },
   tansiyon: {
     title: { tr: 'Hipertansiyon', en: 'Hypertension' },
     triggers: ['tansiyon', 'hypertension', 'high blood pressure'],
     banned: ['tursu', 'salamura', 'salgam', 'sucuk', 'salam', 'sosis', 'pastirma', 'bulyon', 'pickle', 'salami', 'sausage', 'bouillon'],
+    qualifiers: ['tuzsuz'],
     safe: { tr: 'Tuzsuz baharatlar, sarımsak, taze sebzeler.', en: 'Salt-free spices, garlic, fresh vegetables.' },
   },
   kolesterol: {
@@ -146,16 +152,35 @@ const ALLERGENS = {
   },
 };
 
+// Alerji LİSTESİNDE tek kelime olarak yazılan maddeler için takma adlar (normalize edilmiş).
+// Not: Bunlar yalnızca alerji listesi maddelerine uygulanır; sağlık metnindeki "süt" kelimesi
+// (ör. "laktoz intoleransı") süt PROTEİNİ alerjisi sayılmaz.
+const ALLERGY_ITEM_ALIASES = {
+  milk: ['sut', 'sut urunleri', 'inek sutu', 'dairy', 'milk', 'peynir', 'yogurt'],
+  peanut: ['fistik', 'yer fistigi', 'yerfistigi', 'peanut', 'peanuts'],
+  tree_nut: ['fistik', 'kuruyemis', 'nuts', 'nut'],
+  egg: ['yumurta', 'egg', 'eggs'],
+  fish: ['balik', 'fish', 'deniz urunleri', 'seafood'],
+  shellfish: ['deniz urunleri', 'seafood', 'kabuklu'],
+  sesame: ['susam', 'sesame'],
+  soy: ['soya', 'soy'],
+};
+
 // "glutensiz makarna", "laktozsuz süt", "şekersiz", "tuzsuz" gibi nitelemeler yasak eşleşmesi sayılmaz.
 const NEGATING_QUALIFIER = /(siz|suz|free)$/;
 const SHORT_TERM_SUFFIXES = ['', 's', 'i', 'u', 'li', 'lu', 'la', 'le', 'lar', 'ler', 'si', 'su', 'in', 'un', 'yla', 'yle'];
 
-function termMatches(normText, rawTerm) {
+// qualifiers: bu terimi etkisizleştirebilen, KISITA ÖZGÜ önceki kelimeler (ör. gluten → "glutensiz").
+// ÖNEMLİ: Önceki sürüm HERHANGİ bir "-siz/-suz" kelimesini kabul ediyordu; "yağsız yoğurt",
+// "laktozsuz süt", "şekersiz yoğurt" süt alerjisinde, "tuzsuz omlet" yumurta alerjisinde güvenli
+// sayılıyordu. Alerjenlerde önceki kelime niteleyicisi hiç kabul edilmez.
+function termMatches(normText, rawTerm, qualifiers = []) {
   const term = normalizeTr(rawTerm);
   if (!term) return false;
   const words = normText.split(' ');
   const termWords = term.split(' ');
   const isShort = term.length <= 3 && termWords.length === 1;
+  const allowedPrev = new Set(qualifiers.map((q) => normalizeTr(q)).filter(Boolean));
 
   for (let i = 0; i <= words.length - termWords.length; i++) {
     let ok = true;
@@ -173,13 +198,12 @@ function termMatches(normText, rawTerm) {
       }
     }
     if (!ok) continue;
+    // Kelimenin kendisi terimin "-siz/-suz" hali ise (ör. "yumurtasız", "sütsüz") yasak değildir
     const lastWord = words[i + termWords.length - 1];
     if (NEGATING_QUALIFIER.test(lastWord) && !NEGATING_QUALIFIER.test(termWords[termWords.length - 1])) continue;
-    const prev = words[i - 1];
-    if (prev && /(siz|suz)$/.test(prev) && termWords.length === 1 && i > 0) {
-      // "glutensiz makarna" → makarna glutensizdir
-      continue;
-    }
+    // Yalnızca kısıta özgü niteleyici ("glutensiz makarna") terimi etkisizleştirir
+    const prev = i > 0 ? words[i - 1] : null;
+    if (prev && allowedPrev.has(prev)) continue;
     return true;
   }
   return false;
@@ -199,21 +223,39 @@ function buildSafetyProfile(user) {
   const allergyList = toList(user?.allergies);
   const dislikedList = toList(user?.disliked_foods).filter((d) => normalizeTr(d).length >= 3);
 
-  const normConditions = normalizeTr(conditionText);
   const normAllergySource = normalizeTr([conditionText, ...allergyList].join(' , '));
 
-  const conditionKeys = detectKeys(normConditions, HEALTH_RESTRICTIONS);
+  // Alerji listesine yazılan "gluten", "buğday", "laktoz" gibi maddeler de ilgili kısıtı açar.
+  const conditionKeys = detectKeys(normAllergySource, HEALTH_RESTRICTIONS);
   const allergenKeys = detectKeys(normAllergySource, ALLERGENS);
+  // Alerji listesindeki tekil maddeler ("süt", "fıstık") → ilgili alerjen grubu
+  for (const item of allergyList) {
+    const n = normalizeTr(item);
+    for (const [key, aliases] of Object.entries(ALLERGY_ITEM_ALIASES)) {
+      if (!allergenKeys.includes(key) && aliases.some((a) => n === a || n.startsWith(`${a} `))) allergenKeys.push(key);
+    }
+  }
 
   // Alerji listesine yazılmış ama katalogda olmayan maddeler de birebir yasaklanır
   const extraAllergyTerms = allergyList.filter(
     (a) => !Object.values(ALLERGENS).some((def) => def.triggers.some((t) => normalizeTr(a).includes(normalizeTr(t))))
   );
 
-  const bannedTerms = new Set();
-  for (const k of conditionKeys) HEALTH_RESTRICTIONS[k].banned.forEach((t) => bannedTerms.add(t));
-  for (const k of allergenKeys) ALLERGENS[k].banned.forEach((t) => bannedTerms.add(t));
-  for (const a of extraAllergyTerms) bannedTerms.add(a);
+  // terim → izin verilen niteleyiciler. Aynı terim hem bir sağlık kısıtından hem bir alerjiden
+  // geliyorsa (ör. "sut": laktoz + süt alerjisi) en katı kural (niteleyici YOK) geçerlidir.
+  const bannedMap = new Map();
+  const addBanned = (term, qualifiers) => {
+    if (!bannedMap.has(term)) {
+      bannedMap.set(term, [...qualifiers]);
+    } else {
+      const prev = bannedMap.get(term);
+      bannedMap.set(term, prev.filter((q) => qualifiers.includes(q)));
+    }
+  };
+  for (const k of conditionKeys) HEALTH_RESTRICTIONS[k].banned.forEach((t) => addBanned(t, HEALTH_RESTRICTIONS[k].qualifiers || []));
+  for (const k of allergenKeys) ALLERGENS[k].banned.forEach((t) => addBanned(t, []));
+  for (const a of extraAllergyTerms) addBanned(a, []);
+  const bannedTerms = new Set(bannedMap.keys());
 
   return {
     conditionText,
@@ -223,6 +265,7 @@ function buildSafetyProfile(user) {
     extraAllergyTerms,
     dislikedList,
     bannedTerms: [...bannedTerms],
+    bannedEntries: [...bannedMap.entries()].map(([term, qualifiers]) => ({ term, qualifiers })),
     hasAny: Boolean(conditionText || allergyList.length || dislikedList.length),
   };
 }
@@ -239,10 +282,11 @@ function mealText(meal) {
 function findMealViolations(meal, profile) {
   const text = ` ${mealText(meal)} `;
   const violations = [];
-  for (const term of profile.bannedTerms) {
-    if (termMatches(text.trim(), term)) violations.push({ type: 'medical_or_allergy', term });
+  const entries = profile.bannedEntries || (profile.bannedTerms || []).map((term) => ({ term, qualifiers: [] }));
+  for (const { term, qualifiers } of entries) {
+    if (termMatches(text.trim(), term, qualifiers)) violations.push({ type: 'medical_or_allergy', term });
   }
-  for (const disliked of profile.dislikedList) {
+  for (const disliked of profile.dislikedList || []) {
     if (termMatches(text.trim(), disliked)) violations.push({ type: 'disliked', term: disliked });
   }
   return violations;
@@ -307,7 +351,14 @@ function generateMedicalConstraints(healthConditionsText, language = 'tr') {
   return buildSafetyPromptBlock(buildSafetyProfile({ health_conditions: healthConditionsText }), language);
 }
 
+// Serbest metin (ör. tek cümlelik AI önerisi) için yardımcı
+function findTextViolations(text, profile) {
+  return findMealViolations({ name: String(text || '') }, profile);
+}
+
 module.exports = {
+  findTextViolations,
+  termMatches,
   normalizeTr,
   toList,
   HEALTH_RESTRICTIONS,

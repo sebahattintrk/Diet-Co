@@ -17,7 +17,8 @@ const { ACTIVE_DATE_SQL, getActiveDateString } = require('../utils/time');
 
 const router = express.Router();
 
-const AI_CHAT_TIMEOUT_MS = Number(process.env.AI_CHAT_TIMEOUT_MS) || 20000;
+// İstemci zaman aşımı 35 sn (ChatScreen) / 30 sn (Watch); sunucu bunun altında kalmalı
+const AI_CHAT_TIMEOUT_MS = Math.min(Number(process.env.AI_CHAT_TIMEOUT_MS) || 25000, 28000);
 const HISTORY_MESSAGES = 18; // 9 tur geçmiş (10. tur mevcut mesaj)
 const MAX_MESSAGE_CHARS = 1500;
 

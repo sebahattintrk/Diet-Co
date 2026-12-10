@@ -1,9 +1,9 @@
 // backend/src/services/gemini.js
 // Tüm Gemini çağrıları için ortak, zaman aşımı korumalı yardımcı.
 // - Model adı tek yerden (GEMINI_MODEL / GEMINI_CHAT_MODEL) yönetilir.
-// - Gemini 3.x için thinkingLevel=MINIMAL, 2.x için thinkingBudget=0 kullanılır
-//   (Gemini 3'te thinkingBudget yalnızca geriye dönük uyumluluk içindir; düşünme token'ları
-//    maxOutputTokens'ı tüketip JSON'u yarıda kesebiliyordu).
+// - Gemini 3.x için thinkingLevel=LOW (GEMINI_THINKING_LEVEL ile değiştirilebilir),
+//   2.x için thinkingBudget=0 kullanılır. Düşünme token'ları maxOutputTokens'tan düştüğü için
+//   düşünme açıkken çıktı bütçesine THINKING_HEADROOM eklenir (aksi halde JSON yarıda kesilir).
 // - Yapılandırılmış çıktı için standart JSON Schema (responseJsonSchema) kullanılır.
 
 const { GoogleGenAI, ThinkingLevel } = require('@google/genai');
@@ -26,10 +26,16 @@ function modelFor(kind = 'default') {
   return (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
 }
 
+const THINKING_HEADROOM = 1024;
+
+function thinkingLevelFromEnv() {
+  const raw = String(process.env.GEMINI_THINKING_LEVEL || 'low').trim().toUpperCase();
+  return ThinkingLevel[raw] || ThinkingLevel.LOW;
+}
+
 function thinkingConfigFor(model) {
   if (/^gemini-2\./.test(model)) return { thinkingBudget: 0 };
-  if (/flash|lite/.test(model)) return { thinkingLevel: ThinkingLevel.MINIMAL };
-  return { thinkingLevel: ThinkingLevel.LOW };
+  return { thinkingLevel: thinkingLevelFromEnv() };
 }
 
 function extractText(response) {
@@ -82,9 +88,10 @@ async function generate({ contents, systemInstruction, schema, timeoutMs = 20000
   const controller = new AbortController();
   let timer;
 
+  const thinkingConfig = thinkingConfigFor(model);
   const config = {
-    maxOutputTokens,
-    thinkingConfig: thinkingConfigFor(model),
+    maxOutputTokens: thinkingConfig.thinkingLevel ? maxOutputTokens + THINKING_HEADROOM : maxOutputTokens,
+    thinkingConfig,
     abortSignal: controller.signal,
   };
   if (systemInstruction) config.systemInstruction = systemInstruction;
@@ -110,8 +117,8 @@ async function generate({ contents, systemInstruction, schema, timeoutMs = 20000
       // Model thinking yapılandırmasını desteklemiyorsa bir kez thinking olmadan dene
       const msg = String(err?.message || '');
       if (err?.code !== 'AI_TIMEOUT' && /thinking/i.test(msg)) {
-        const { thinkingConfig, ...rest } = config;
-        response = await Promise.race([call(rest), timeout]);
+        const { thinkingConfig: _omit, ...rest } = config;
+        response = await Promise.race([call({ ...rest, maxOutputTokens }), timeout]);
       } else {
         throw err;
       }
@@ -142,6 +149,7 @@ async function generate({ contents, systemInstruction, schema, timeoutMs = 20000
 }
 
 module.exports = {
+  thinkingConfigFor,
   DEFAULT_MODEL,
   GeminiError,
   isGeminiConfigured,

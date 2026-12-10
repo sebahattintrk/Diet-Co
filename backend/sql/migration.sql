@@ -68,6 +68,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at              TIMESTAMPTZ D
 ALTER TABLE users ALTER COLUMN is_premium SET DEFAULT FALSE;
 ALTER TABLE users ALTER COLUMN subscription_tier SET DEFAULT 'free';
 UPDATE users SET subscription_tier = 'free' WHERE subscription_tier IS NULL OR subscription_tier NOT IN ('free','plus','pro');
+-- is_premium artık yalnızca subscription_tier'ın aynasıdır (tek başına yetki vermez).
+-- Doğrulanmış kaynağı olmayan ücretli kayıtlar uygulama tarafından 'free' sayılır ve ilk
+-- /api/subscription/sync çağrısında RevenueCat'ten yeniden doğrulanır.
+UPDATE users SET is_premium = (subscription_tier IN ('plus','pro'))
+ WHERE is_premium IS DISTINCT FROM (subscription_tier IN ('plus','pro'));
 
 -- Eski şemadaki kayıt akışını kıran kısıtlar (goal: weight_gain/weight_loss, NOT NULL alanlar)
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_goal_check;

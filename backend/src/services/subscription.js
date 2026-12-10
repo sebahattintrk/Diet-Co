@@ -198,11 +198,21 @@ async function syncUserSubscription(userId) {
   };
 }
 
-// Veritabanı satırından geçerli tier (süre dolmuşsa free).
+// Ücretli tier'ı yalnızca bu kaynaklar yazabilir. Kaynağı boş olan ücretli kayıtlar eski
+// ödemesiz yükseltme açığından (POST /api/auth/upgrade) veya geliştirme varsayılanından
+// (is_premium DEFAULT TRUE) kalmıştır → RevenueCat doğrulayana kadar 'free' sayılır.
+const VERIFIED_SOURCES = new Set(['revenuecat', 'revenuecat_webhook', 'coupon']);
+
+// Veritabanı satırından geçerli tier (süre dolmuşsa veya doğrulanmamışsa free).
+// Not: is_premium tek başına ASLA ücretli tier vermez (eski varsayılan TRUE idi).
 function effectiveTier(userRow, now = Date.now()) {
   if (!userRow) return 'free';
   const raw = String(userRow.subscription_tier || '').toLowerCase();
-  let tier = raw === 'pro' || raw === 'plus' ? raw : userRow.is_premium ? 'pro' : 'free';
+  let tier = raw === 'pro' || raw === 'plus' ? raw : 'free';
+
+  if (tier !== 'free' && !VERIFIED_SOURCES.has(String(userRow.subscription_source || '').toLowerCase())) {
+    tier = 'free';
+  }
 
   if (tier !== 'free' && userRow.subscription_expires_at) {
     const exp = Date.parse(userRow.subscription_expires_at);

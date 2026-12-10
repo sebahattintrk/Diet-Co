@@ -9,7 +9,9 @@ const { getActiveDateString } = require('../utils/time');
 
 const RECENT_NAMES_TO_EXCLUDE = 16;
 const FREE_TRIAL_DAYS = 14;
-const PLAN_AI_TIMEOUT_MS = Number(process.env.PLAN_AI_TIMEOUT_MS) || 15000;
+const PLAN_AI_TIMEOUT_MS = Number(process.env.PLAN_AI_TIMEOUT_MS) || 20000;
+// İstemci (axios) zaman aşımı 30 sn: sunucu toplam AI süresi bunun altında kalmalı
+const CUSTOM_SLOT_BUDGET_MS = 25000;
 const inFlightPlans = new Map();
 
 function resolveLang(req) {
@@ -275,7 +277,10 @@ router.post('/:userId/custom-slot', async (req, res) => {
 
     let meal = null;
     let lastViolations = [];
+    const aiStarted = Date.now();
     for (let attempt = 0; attempt < 2 && !meal; attempt++) {
+      const remainingMs = CUSTOM_SLOT_BUDGET_MS - (Date.now() - aiStarted);
+      if (remainingMs < 5000) break;
       const extra = attempt === 0 ? '' : lang === 'en'
         ? `\nYour previous answer contained forbidden items (${lastViolations.join(', ')}). Remove them completely.`
         : `\nÖnceki yanıtın yasaklı içerik barındırıyordu (${lastViolations.join(', ')}). Bunları tamamen çıkar.`;
@@ -284,7 +289,7 @@ router.post('/:userId/custom-slot', async (req, res) => {
           contents: [{ role: 'user', parts: [{ text: (lang === 'en' ? 'My ingredients: ' : 'Malzemelerim: ') + ingredients + extra }] }],
           systemInstruction,
           schema: CUSTOM_MEAL_SCHEMA,
-          timeoutMs: 18000,
+          timeoutMs: Math.min(16000, remainingMs),
           maxOutputTokens: 1024,
         });
         const candidate = normalizeMeal({ ...json, slot }, lang);
@@ -294,7 +299,8 @@ router.post('/:userId/custom-slot', async (req, res) => {
         else lastViolations = violations.map((v) => v.term);
       } catch (err) {
         console.warn('Custom slot AI hatası:', err.code || err.message);
-        if (attempt === 1 && !lastViolations.length) {
+        const outOfTime = CUSTOM_SLOT_BUDGET_MS - (Date.now() - aiStarted) < 5000;
+        if ((attempt === 1 || outOfTime) && !lastViolations.length) {
           return res.status(503).json({
             error: lang === 'en' ? 'AI is busy right now. Please try again shortly.' : 'AI şu an yoğun. Lütfen birazdan tekrar dene.',
             code: 'AI_UNAVAILABLE',
@@ -303,6 +309,12 @@ router.post('/:userId/custom-slot', async (req, res) => {
       }
     }
 
+    if (!meal && !lastViolations.length) {
+      return res.status(503).json({
+        error: lang === 'en' ? 'AI is busy right now. Please try again shortly.' : 'AI şu an yoğun. Lütfen birazdan tekrar dene.',
+        code: 'AI_UNAVAILABLE',
+      });
+    }
     if (!meal) {
       return res.status(422).json({
         error:

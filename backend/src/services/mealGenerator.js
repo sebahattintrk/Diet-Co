@@ -182,8 +182,18 @@ function pickSafeFallback(slot, user, language = 'tr', profile = buildSafetyProf
     const meal = buildMealFromTemplate(tpl, slot, user, language);
     if (findMealViolations(meal, profile).length === 0) return meal;
   }
+  // Son çare öğün de doğrulanır: kullanıcıya uymayan malzemeler çıkarılır, ad/açıklama ihlal
+  // ediyorsa nötr bir başlık kullanılır (alerjik/sevmediği besin ASLA önerilmez).
+  const isEn = String(language).toLowerCase().startsWith('en');
   const last = buildMealFromTemplate(LAST_RESORT, slot, user, language);
-  last.tags = [...last.tags, String(language).startsWith('en') ? 'Check ingredients' : 'İçerikleri kontrol edin'];
+  last.ingredients = last.ingredients.filter((ing) => findMealViolations({ name: ing }, profile).length === 0);
+  if (findMealViolations({ name: last.name, description: last.description }, profile).length > 0) {
+    last.name = isEn ? 'Simple Vegetable Plate' : 'Sade Sebze Tabağı';
+    last.description = isEn
+      ? 'A simple plate built only from ingredients that fit your restrictions. Please check with your dietitian.'
+      : 'Yalnızca kısıtlarınıza uyan malzemelerle hazırlanmış sade tabak. Lütfen diyetisyeninize danışın.';
+  }
+  last.tags = [...last.tags, isEn ? 'Check ingredients' : 'İçerikleri kontrol edin'];
   return last;
 }
 

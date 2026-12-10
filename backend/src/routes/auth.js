@@ -221,6 +221,15 @@ router.post('/google', authLimiter, async (req, res) => {
     let user = (await db.query('SELECT * FROM users WHERE google_sub = $1 LIMIT 1', [g.sub])).rows[0] || null;
     if (!user) {
       user = await findUserByEmail(g.email);
+      if (user && user.google_sub && user.google_sub !== g.sub) {
+        // Bu e-postalı hesap başka bir Google kimliğine bağlı → e-posta eşleşmesiyle devralınamaz
+        return res.status(409).json({
+          error: en
+            ? 'This e-mail is linked to a different Google account. Please sign in with that account.'
+            : 'Bu e-posta farklı bir Google hesabına bağlı. Lütfen o hesapla giriş yap.',
+          code: 'ACCOUNT_LINK_CONFLICT',
+        });
+      }
       if (user && !user.google_sub) {
         await db.query('UPDATE users SET google_sub = $1, updated_at = NOW() WHERE id = $2', [g.sub, user.id]);
       }
@@ -260,6 +269,14 @@ router.post('/apple', authLimiter, async (req, res) => {
     let user = (await db.query('SELECT * FROM users WHERE apple_sub = $1 LIMIT 1', [a.sub])).rows[0] || null;
     if (!user && a.email && a.emailVerified) {
       user = await findUserByEmail(a.email);
+      if (user && user.apple_sub && user.apple_sub !== a.sub) {
+        return res.status(409).json({
+          error: en
+            ? 'This e-mail is linked to a different Apple ID. Please sign in with that Apple ID.'
+            : 'Bu e-posta farklı bir Apple kimliğine bağlı. Lütfen o Apple kimliğiyle giriş yap.',
+          code: 'ACCOUNT_LINK_CONFLICT',
+        });
+      }
       if (user && !user.apple_sub) {
         await db.query('UPDATE users SET apple_sub = $1, updated_at = NOW() WHERE id = $2', [a.sub, user.id]);
       }
@@ -282,7 +299,7 @@ router.post('/apple', authLimiter, async (req, res) => {
       registrationToken: signRegistrationToken({
         provider: 'apple',
         sub: a.sub,
-        email: a.email,
+        email: a.emailVerified ? a.email : null,
         name,
         appleRefreshToken: refreshToken,
       }),
@@ -320,6 +337,14 @@ async function completeSocialRegistration(req, res) {
     const subCol = identity.provider === 'apple' ? 'apple_sub' : 'google_sub';
     let existing = (await db.query(`SELECT * FROM users WHERE ${subCol} = $1 LIMIT 1`, [identity.sub])).rows[0] || null;
     if (!existing && identity.email) existing = await findUserByEmail(identity.email);
+    if (existing && existing[subCol] && identity.sub && existing[subCol] !== identity.sub) {
+      return res.status(409).json({
+        error: en
+          ? 'This e-mail is already linked to another account. Please sign in with that account.'
+          : 'Bu e-posta başka bir hesaba bağlı. Lütfen o hesapla giriş yap.',
+        code: 'ACCOUNT_LINK_CONFLICT',
+      });
+    }
     if (existing) {
       if (!existing[subCol]) await db.query(`UPDATE users SET ${subCol} = $1 WHERE id = $2`, [identity.sub, existing.id]);
       return res.json({ success: true, token: signSessionToken(existing.id), user: withTier(existing) });

@@ -7,7 +7,10 @@
 // The deterministic message is the source of truth — Gemini just adds a concrete
 // next-meal idea. If Gemini fails, we still return the deterministic advice.
 
-const TIMEOUT_MS = 10_000;
+const { generate, isGeminiConfigured } = require('./gemini');
+const { buildSafetyProfile, buildSafetyPromptBlock, findTextViolations } = require('./healthFilter');
+
+const TIMEOUT_MS = 12_000;
 
 const SCENARIOS = {
   ate_out: {
@@ -48,21 +51,36 @@ const SCENARIOS = {
   },
 };
 
-async function buildCrisisResponse({ user, kind, remainingCal, remainingProtein }) {
+// allowAi=false → kullanıcı AI veri paylaşımına izin vermemiş; yalnızca sabit tavsiye döner.
+async function buildCrisisResponse({ user, kind, remainingCal, remainingProtein, allowAi = true, language = 'tr' }) {
   const base = SCENARIOS[kind];
   if (!base) return { error: 'invalid_kind' };
 
-  // Try to enrich with a specific Turkish food suggestion based on remaining macros.
+  const profile = buildSafetyProfile(user);
+  const isEn = String(language).toLowerCase().startsWith('en');
+
+  // Sabit tavsiyede kullanıcının alerjisi/sağlık durumu/sevmediği bir besin geçiyorsa açıkça uyar.
+  const adviceConflicts = [...new Set(findTextViolations(`${base.advice} ${base.action}`, profile).map((v) => v.term))];
+  const safetyNote = adviceConflicts.length
+    ? isEn
+      ? `Note: skip any example above that doesn't fit your allergies/health conditions (${adviceConflicts.join(', ')}).`
+      : `Not: Yukarıdaki örneklerden alerjine/sağlık durumuna uymayanları (${adviceConflicts.join(', ')}) atla.`
+    : null;
+
   let suggested = null;
   let source = 'rule_engine';
-  try {
-    const ai = await geminiSuggestion(user, kind, base, remainingCal, remainingProtein);
-    if (ai) {
-      suggested = ai;
-      source = 'gemini';
+  if (allowAi && isGeminiConfigured()) {
+    try {
+      const ai = await geminiSuggestion(user, base, remainingCal, remainingProtein, profile, language);
+      if (ai && findTextViolations(ai, profile).length === 0) {
+        suggested = ai;
+        source = 'gemini';
+      } else if (ai) {
+        console.warn('[crisisMode] AI önerisi güvenlik kontrolünden geçemedi, gösterilmedi.');
+      }
+    } catch {
+      /* sabit tavsiyeye düş */
     }
-  } catch {
-    /* silently fall back */
   }
 
   return {
@@ -70,57 +88,39 @@ async function buildCrisisResponse({ user, kind, remainingCal, remainingProtein 
     title: base.title,
     advice: base.advice,
     action: base.action,
+    safety_note: safetyNote,
     suggested_food: suggested,
     source,
     context: { remaining_kcal: remainingCal, remaining_protein_g: remainingProtein },
   };
 }
 
-async function geminiSuggestion(user, kind, base, remainingCal, remainingProtein) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey.trim().length === 0) return null;
+async function geminiSuggestion(user, base, remainingCal, remainingProtein, profile, language) {
+  const isEn = String(language).toLowerCase().startsWith('en');
+  const safety = buildSafetyPromptBlock(profile, language);
+  const prompt = isEn
+    ? [
+        'You are the "Crisis Mode" helper of the DietCo app. Situation:',
+        `- ${base.title}`,
+        `- Remaining today: ~${remainingCal} kcal, ~${remainingProtein} g protein`,
+        '',
+        safety,
+        '',
+        'Suggest ONE specific food/meal (Turkish cuisine preferred) in a single sentence of max 25 words, with ~kcal and ~protein in parentheses. Never include anything forbidden above. Write in ENGLISH.',
+      ].join('\n')
+    : [
+        'Sen DietCo uygulamasının "Kriz Modu" yardımcısısın. Kullanıcının durumu:',
+        `- ${base.title}`,
+        `- Bugünün kalanı: ~${remainingCal} kcal, ~${remainingProtein} g protein`,
+        '',
+        safety,
+        '',
+        'Bu duruma uygun TEK bir Türk mutfağı ürünü/öğün öner: tek cümle, en fazla 25 kelime, sayıları parantez içinde ver: "1 kase mercimek çorbası + 1 dilim tam buğday ekmeği (~250 kcal, 12 g protein)". Yukarıda yasaklanan hiçbir şeyi önerme. Sade TÜRKÇE yaz.',
+      ].join('\n');
 
-  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-  const disliked = Array.isArray(user.disliked_foods) && user.disliked_foods.length
-    ? user.disliked_foods.join(', ')
-    : 'yok';
-
-  const prompt = [
-    'Sen DietCo uygulamasının "Kriz Modu" yardımcısısın. Kullanıcı şu durumda:',
-    `- Durum: ${base.title}`,
-    `- Bugünün kalan kalorisi: ~${remainingCal} kcal`,
-    `- Bugünün kalan proteini: ~${remainingProtein} g`,
-    `- Sevmediği yiyecekler: ${disliked}`,
-    '',
-    'Bu duruma uygun TEK bir Türk mutfağı ürünü/öğün öner (1 cümle):',
-    '- Spesifik isim ver: "1 kase süzme yoğurt + 1 tatlı kaşığı bal" gibi.',
-    '- ~kcal ve ~protein tahmini ekle.',
-    '- Sevmediği yiyecekleri içerme.',
-    '- Tek cümle, en fazla 25 kelime.',
-    '- Sade Türkçe yaz, sayıyı parantez içinde göster: "1 kase süzme yoğurt + 1 yk bal (~210 kcal, 24 g protein)".',
-  ].join('\n');
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.6, maxOutputTokens: 120 },
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    return text ? text.slice(0, 200) : null;
-  } finally {
-    clearTimeout(timeout);
-  }
+  const { text } = await generate({ contents: prompt, timeoutMs: TIMEOUT_MS, maxOutputTokens: 200 });
+  const out = String(text || '').trim();
+  return out ? out.slice(0, 200) : null;
 }
 
 module.exports = { buildCrisisResponse, SCENARIOS };

@@ -6,7 +6,9 @@
 // The metrics block is the source of truth — the LLM only narrates it. We do NOT let
 // the LLM produce numbers; that prevents hallucinated trends.
 
-const TIMEOUT_MS = 14_000;
+const { generate, isGeminiConfigured } = require('./gemini');
+
+const TIMEOUT_MS = 16_000;
 
 const SUMMARY_SCHEMA = {
   type: 'object',
@@ -16,12 +18,14 @@ const SUMMARY_SCHEMA = {
     action:  { type: 'string' },
   },
   required: ['tone', 'body', 'action'],
-  propertyOrdering: ['tone', 'body', 'action'],
 };
 
-async function buildWeeklyReport(user, last7) {
+// allowAi=false → kullanıcı AI veri paylaşımına izin vermemiş; kural tabanlı özet döner.
+async function buildWeeklyReport(user, last7, { allowAi = true, language = 'tr' } = {}) {
   const metrics = computeMetrics(user, last7);
-  const summary = await narrate(user, metrics);
+  const summary = allowAi
+    ? await narrate(user, metrics, language)
+    : { ...fallbackNarration(user, metrics), source: 'rule_engine' };
   return {
     week_ending: new Date().toISOString().slice(0, 10),
     metrics,
@@ -57,52 +61,30 @@ function computeMetrics(user, last7) {
   };
 }
 
-async function narrate(user, metrics) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey.trim().length === 0) {
+async function narrate(user, metrics, language = 'tr') {
+  if (!isGeminiConfigured()) {
     return { ...fallbackNarration(user, metrics), source: 'rule_engine' };
   }
-
-  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-  const prompt = buildPrompt(user, metrics);
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const isEn = String(language).toLowerCase().startsWith('en');
+  const prompt = buildPrompt(user, metrics) + (isEn ? '\n\nLANGUAGE: write "body" and "action" in fluent ENGLISH.' : '');
 
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.55,
-          maxOutputTokens: 350,
-          responseMimeType: 'application/json',
-          responseSchema: SUMMARY_SCHEMA,
-        },
-      }),
-      signal: controller.signal,
+    const { json: parsed } = await generate({
+      contents: prompt,
+      schema: SUMMARY_SCHEMA,
+      timeoutMs: TIMEOUT_MS,
+      maxOutputTokens: 500,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error('empty_response');
-    const parsed = JSON.parse(text);
     if (!['positive', 'neutral', 'warning'].includes(parsed.tone)) parsed.tone = 'neutral';
     return {
       tone:   parsed.tone,
-      body:   String(parsed.body).trim().slice(0, 300),
-      action: String(parsed.action).trim().slice(0, 180),
+      body:   String(parsed.body || '').trim().slice(0, 300),
+      action: String(parsed.action || '').trim().slice(0, 180),
       source: 'gemini',
     };
   } catch (err) {
-    console.warn('[weeklyReport] gemini failed:', err.message);
+    console.warn('[weeklyReport] gemini failed:', err.code || err.message);
     return { ...fallbackNarration(user, metrics), source: 'rule_engine' };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

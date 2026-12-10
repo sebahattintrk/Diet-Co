@@ -45,6 +45,24 @@ function resolveUserTier(user) {
   return effectiveTier(user);
 }
 
+function resolveLang(req) {
+  const raw = req.body?.language || req.query?.lang || req.headers['accept-language'] || 'tr';
+  return String(raw).toLowerCase().startsWith('en') ? 'en' : 'tr';
+}
+
+// App Store 5.1.2(i): kullanıcı verisi Google Gemini'ye yalnızca açık rıza varsa gönderilir.
+function consentGuard(user, req, res) {
+  if (user?.ai_consent_at) return true;
+  const en = resolveLang(req) === 'en';
+  res.status(403).json({
+    error: en
+      ? 'To use AI features, please allow your nutrition data to be processed by Google Gemini (Profile → Privacy).'
+      : 'AI özelliklerini kullanmak için beslenme verilerinin Google Gemini tarafından işlenmesine izin vermelisin (Profil → Gizlilik).',
+    code: 'AI_CONSENT_REQUIRED',
+  });
+  return false;
+}
+
 async function loadUser(userId) {
   const r = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
   return r.rows[0] || null;
@@ -165,6 +183,7 @@ router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
 
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
+    if (!consentGuard(user, req, res)) return;
 
     const planR = await db.query(
       `SELECT ${slot}_snapshot AS snap FROM meal_plans
@@ -177,7 +196,7 @@ router.post('/meal-swap/:userId/:slot', async (req, res, next) => {
     }
 
     const reason = (req.body && typeof req.body.reason === 'string') ? req.body.reason.slice(0, 200) : null;
-    const result = await suggestSwap({ user, slot, currentMeal: snap, reason });
+    const result = await suggestSwap({ user, slot, currentMeal: snap, reason, language: resolveLang(req) });
 
     if (!result || result.source === 'error') {
       return res.status(503).json({ error: 'swap_unavailable' });
@@ -231,7 +250,8 @@ router.post('/meal-swap/:userId/:slot/apply', async (req, res, next) => {
       protein_g: Number(meal.protein_g) || 0,
       carbs_g: Number(meal.carbs_g) || 0,
       fats_g: Number(meal.fats_g) || 0,
-      tags: Array.isArray(meal.tags) ? meal.tags : [],
+      tags: Array.isArray(meal.tags) ? meal.tags.slice(0, 4).map(String) : [],
+      ingredients: Array.isArray(meal.ingredients) ? meal.ingredients.map(String).slice(0, 12) : [],
       image_url: null,
       source: 'ai_swap',
     };
@@ -268,6 +288,7 @@ router.post('/eating-out/:userId', async (req, res, next) => {
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
+    if (!consentGuard(user, req, res)) return;
 
     const venue = String(req.body?.venue || '');
     if (!venue) return res.status(400).json({ error: 'venue_required' });
@@ -288,6 +309,7 @@ router.post('/eating-out/:userId', async (req, res, next) => {
       user, venue,
       remainingCal,
       remainingProtein: Math.round(remainingProtein),
+      language: resolveLang(req),
     });
 
     if (result.error) {
@@ -299,6 +321,14 @@ router.post('/eating-out/:userId', async (req, res, next) => {
       }
       if (result.error === 'invalid_venue') {
         return res.status(400).json({ error: 'invalid_venue' });
+      }
+      if (result.error === 'no_safe_option') {
+        return res.status(200).json({
+          status: 'no_safe_option',
+          message: resolveLang(req) === 'en'
+            ? 'No option at this venue fits your allergies/health conditions safely. Try another venue.'
+            : 'Bu mekânda alerjine/sağlık durumuna güvenle uyan bir seçenek bulunamadı. Başka bir mekân dene.',
+        });
       }
       return res.status(503).json({ error: result.error });
     }
@@ -381,7 +411,14 @@ router.post('/crisis/:userId', async (req, res, next) => {
     const remainingCal     = Math.max(0, (user.calorie_target || 0) - eaten.calories);
     const remainingProtein = Math.max(0, (user.protein_target || 0) - Math.round(eaten.protein));
 
-    const result = await buildCrisisResponse({ user, kind, remainingCal, remainingProtein });
+    const result = await buildCrisisResponse({
+      user,
+      kind,
+      remainingCal,
+      remainingProtein,
+      allowAi: Boolean(user.ai_consent_at),
+      language: resolveLang(req),
+    });
     if (result.error) {
       return res.status(400).json({ error: result.error });
     }
@@ -410,7 +447,10 @@ router.get('/weekly-report/:userId', async (req, res, next) => {
     const user = await loadUser(userId);
     if (!proOnlyGuard(user, res)) return;
     const last7 = await loadLast7(userId);
-    const report = await buildWeeklyReport(user, last7);
+    const report = await buildWeeklyReport(user, last7, {
+      allowAi: Boolean(user.ai_consent_at),
+      language: resolveLang(req),
+    });
     res.json(report);
   } catch (err) { next(err); }
 });
