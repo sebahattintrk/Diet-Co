@@ -12,6 +12,7 @@ import {
   setUnauthorizedHandler,
 } from '@/api/client';
 import { identifyPurchasesUser, logoutPurchasesUser } from '@/services/subscription';
+import { unregisterPush } from '@/services/pushNotifications';
 
 export type SubscriptionTier = 'free' | 'plus' | 'pro';
 
@@ -97,6 +98,9 @@ interface UserState {
   setAuth: (token: string, user: User) => Promise<void>;
   setPremium: (active?: boolean, tier?: SubscriptionTier) => Promise<void>;
   setSubscriptionTier: (tier: SubscriptionTier) => Promise<void>;
+  /** Mağazanın onayladığı ama sunucunun henüz doğrulamadığı plan (en fazla 3 dk korunur) */
+  pendingTier: { tier: SubscriptionTier; until: number } | null;
+  setPendingTier: (tier: SubscriptionTier | null) => void;
   refreshMe: () => Promise<User | null>;
   deleteAccount: () => Promise<void>;
   logout: () => Promise<void>;
@@ -144,9 +148,21 @@ export const useUserStore = create<UserState>((set, get) => ({
     await get().hydrate();
   },
 
+  pendingTier: null,
+  setPendingTier: (tier) => {
+    set({ pendingTier: tier && tier !== 'free' ? { tier, until: Date.now() + 3 * 60 * 1000 } : null });
+  },
+
   setUser: async (user) => {
     const current = get().user;
-    const normalized = normalizeUser({ ...(current || {}), ...(user || {}) });
+    const merged: any = { ...(current || {}), ...(user || {}) };
+    // Satın alma doğrulanırken gelen eski sunucu yanıtı (refreshMe, dashboard) planı geri düşürmesin
+    const pending = get().pendingTier;
+    if (pending && pending.until > Date.now()) {
+      const rank = { free: 0, plus: 1, pro: 2 } as const;
+      if (rank[pending.tier] > rank[resolveSubscriptionTier(merged)]) merged.subscription_tier = pending.tier;
+    }
+    const normalized = normalizeUser(merged);
     await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(normalized));
     set({ user: normalized, userId: Number(normalized.id) || get().userId });
   },
@@ -201,6 +217,8 @@ export const useUserStore = create<UserState>((set, get) => ({
   },
 
   logout: async () => {
+    await unregisterPush();
+    set({ pendingTier: null });
     setApiToken(null);
     await AsyncStorage.multiRemove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
     set({ token: null, user: null, userId: null });

@@ -95,4 +95,15 @@ function avg(arr) {
   return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
 }
 
-module.exports = { buildDailyNotifications };
+// Kuralların üretebileceği tüm saatler (Europe/Istanbul). Zamanlayıcı yalnızca bu dakikalara
+// yakınken kullanıcı verisini hesaplar. Yeni kural eklerken buraya da ekleyin (testle doğrulanır).
+const RULE_TIMES = [
+  [9, 0],
+  [14, 0],
+  [16, 30],
+  [19, 0],
+  [21, 0],
+  [22, 0],
+];
+
+module.exports = { buildDailyNotifications, RULE_TIMES };

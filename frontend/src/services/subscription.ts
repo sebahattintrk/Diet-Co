@@ -294,23 +294,26 @@ export async function openManageSubscriptions(): Promise<void> {
 }
 
 // Mağaza tarafında yenileme/iptal/aile paylaşımı değişikliklerinde backend'i güncel tutar.
-export function addCustomerInfoSyncListener(onSynced: (result: SyncResult) => void): () => void {
+// RevenueCat müşteri bilgisi her değiştiğinde (satın alma, yenileme, iptal, geri yükleme,
+// uygulama dışında teklif kodu) mağazanın bildirdiği planla çağrılır. Senkronizasyonu çağıran
+// taraf (subscriptionSync.reconcileSubscription) yapar.
+export function addCustomerInfoSyncListener(onChange: (storeTier: Tier) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const listener = () => {
+  const listener = (info: CustomerInfo) => {
+    const storeTier = resolveTierFromCustomerInfo(info);
     if (timer) clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const result = await syncSubscriptionWithBackend();
-      onSynced(result);
-    }, 1500);
+    timer = setTimeout(() => onChange(storeTier), 800);
   };
   let attached = false;
+  let disposed = false;
   configurePurchases().then((ok) => {
-    if (ok) {
+    if (ok && !disposed) {
       Purchases.addCustomerInfoUpdateListener(listener);
       attached = true;
     }
   });
   return () => {
+    disposed = true;
     if (timer) clearTimeout(timer);
     if (attached) Purchases.removeCustomerInfoUpdateListener(listener);
   };

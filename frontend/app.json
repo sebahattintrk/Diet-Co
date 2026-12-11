@@ -30,7 +30,8 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Öğünlerinizin fotoğrafını çekip kalori ve besin değerlerini analiz etmek için kamera erişimi gereklidir.",
         "NSPhotoLibraryUsageDescription": "Galerinizdeki yemek fotoğraflarını seçip analiz etmek için fotoğraf erişimi gereklidir.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": ["remote-notification"]
       },
       "usesAppleSignIn": true
     },

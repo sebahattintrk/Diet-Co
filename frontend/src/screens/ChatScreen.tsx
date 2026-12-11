@@ -36,6 +36,7 @@ import { useChat, type ChatMessage } from '@/api/queries';
 import { PaywallModal } from '@/components/PaywallModal';
 import { AiConsentModal } from '@/components/AiConsentModal';
 import { api } from '@/api/client';
+import { onAppEvent } from '@/services/appEvents';
 import { HEALTH_DISCLAIMER } from '@/constants/legal';
 import i18n, { AppLanguage, changeAppLanguage } from '@/i18n';
 
@@ -541,6 +542,35 @@ export function ChatScreen() {
     }, [fetchQuota])
   );
 
+  // Ekran her açıldığında planı sunucudan tazele (rozet mesaj atmadan güncel olsun)
+  useFocusEffect(
+    useCallback(() => {
+      useUserStore.getState().refreshMe();
+    }, [])
+  );
+
+  // Satın alma / geri yükleme / mağaza değişikliği doğrulandığında: rozet store'dan, kota olaydan
+  useEffect(() => {
+    return onAppEvent('subscriptionSynced', (e) => {
+      const q = normalizeQuota(e.quota, e.verifiedTier);
+      if (q && e.tier === e.verifiedTier) setQuota(q);
+      else if (e.tier !== e.verifiedTier) {
+        // Sunucu henüz doğrulamadı: göstergeyi yeni planın limitine göre geçici güncelle
+        setQuota((prev) =>
+          prev && prev.dailyLimit < PLAN_DAILY_LIMITS[e.tier]
+            ? { ...prev, tier: e.tier, dailyLimit: PLAN_DAILY_LIMITS[e.tier], remaining: PLAN_DAILY_LIMITS[e.tier], usedToday: 0 }
+            : prev
+        );
+      } else fetchQuota();
+    });
+  }, [fetchQuota]);
+
+  // Plan değiştiyse (ör. Profil'den yükseltme) kotayı yeniden al
+  useEffect(() => {
+    if (quota?.tier && quota.tier !== userTier) fetchQuota();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userTier]);
+
   // Gece 00:00'da (TSİ) yenilenme anı geldiğinde göstergeyi tazele
   useEffect(() => {
     if (!quota?.resetsAt) return;
@@ -934,13 +964,17 @@ export function ChatScreen() {
                 <Text style={styles.modelBadgeText} numberOfLines={1}>
                   DietCo AI
                 </Text>
-                {isPaidMember && (
-                  <View style={styles.proMiniPill}>
-                    <Text style={styles.proMiniText}>
-                      {userTier === 'plus' ? 'PLUS' : 'PRO'}
-                    </Text>
-                  </View>
-                )}
+                <View
+                  style={[
+                    styles.proMiniPill,
+                    userTier === 'free' && styles.freeMiniPill,
+                    userTier === 'pro' && styles.proGoldPill,
+                  ]}
+                >
+                  <Text style={[styles.proMiniText, userTier === 'free' && styles.freeMiniText, userTier === 'pro' && styles.proGoldText]}>
+                    {userTier === 'pro' ? 'PRO' : userTier === 'plus' ? 'PLUS' : 'FREE'}
+                  </Text>
+                </View>
               </View>
             </View>
 
@@ -985,7 +1019,17 @@ export function ChatScreen() {
           />
         </View>
 
-        {/* Kalan günlük mesaj hakkı */}
+        {/* Kalan günlük mesaj hakkı (sunucudan gelene kadar plan limitiyle) */}
+        {!quota && (
+          <View style={styles.quotaWrap}>
+            <View style={styles.quotaPill}>
+              <Ionicons name="chatbubble-ellipses-outline" size={13} color="#047857" />
+              <Text style={styles.quotaLabel}>{t('chat.quotaLabel')}</Text>
+              <View style={styles.quotaTrack} />
+              <Text style={styles.quotaValue}>… / {PLAN_DAILY_LIMITS[userTier]}</Text>
+            </View>
+          </View>
+        )}
         {quota && (
           <View style={styles.quotaWrap}>
             <Pressable
@@ -1530,6 +1574,10 @@ const styles = StyleSheet.create({
     marginLeft: 2,
   },
   proMiniText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.5 },
+  freeMiniPill: { backgroundColor: '#E2E8F0' },
+  freeMiniText: { color: '#475569' },
+  proGoldPill: { backgroundColor: '#F5C451' },
+  proGoldText: { color: '#5B3B00' },
 
   headerProCtaBtn: {
     flexDirection: 'row',

@@ -285,3 +285,46 @@ CREATE TABLE IF NOT EXISTS meal_photos (
 
 -- Aynı gün plan yükseltmesinde AI Koç sayacı en fazla bir kez sıfırlanır (applyTier)
 ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS upgrade_reset_tier TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Push bildirimleri (Expo Push API → APNs / FCM)
+-- ---------------------------------------------------------------------------
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- Cihaz başına Expo push token'ı. Aynı token başka hesaba geçerse (çıkış → başka hesapla giriş)
+-- sahibi güncellenir. DeviceNotRegistered alınan token'lar disabled_at ile pasifleşir.
+CREATE TABLE IF NOT EXISTS push_tokens (
+  id               SERIAL PRIMARY KEY,
+  user_id          INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token            TEXT NOT NULL UNIQUE,
+  platform         TEXT,
+  device_name      TEXT,
+  app_version      TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_success_at  TIMESTAMPTZ,
+  last_error       TEXT,
+  disabled_at      TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_push_tokens_active_user ON push_tokens (user_id) WHERE disabled_at IS NULL;
+
+-- Aynı gün aynı bildirim bir kez gönderilir (zamanlayıcı birden fazla kez tetiklense de)
+CREATE TABLE IF NOT EXISTS push_deliveries (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  local_date  DATE NOT NULL,
+  tag         TEXT NOT NULL,
+  sent_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, local_date, tag)
+);
+
+-- Expo "ticket" kimlikleri: ~15 dk sonra receipt ile teslim durumu (DeviceNotRegistered,
+-- InvalidCredentials vb.) kontrol edilir.
+CREATE TABLE IF NOT EXISTS push_receipts (
+  ticket_id   TEXT PRIMARY KEY,
+  token       TEXT NOT NULL,
+  user_id     INT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  checked_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_push_receipts_pending ON push_receipts (created_at) WHERE checked_at IS NULL;

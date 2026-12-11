@@ -829,6 +829,6 @@ export type NotificationSchedule = {
   items: ScheduledNotification[];
 };
 export async function fetchNotificationSchedule(userId: number): Promise<NotificationSchedule> {
-  const { data } = await api.get<NotificationSchedule>(`/notifications/schedule/${userId}`);
+  const { data } = await api.get<NotificationSchedule>(`/api/notifications/schedule/${userId}`);
   return data;
 }

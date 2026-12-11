@@ -22,17 +22,15 @@ import * as Haptics from 'expo-haptics';
 import type { PurchasesPackage } from 'react-native-purchases';
 import { useTranslation } from 'react-i18next';
 
-import { useUserStore, SubscriptionTier } from '@/store/userStore';
+import { useUserStore, SubscriptionTier, resolveSubscriptionTier } from '@/store/userStore';
 import {
   loadTierPackages,
   purchaseTier,
   restorePurchases,
-  syncSubscriptionWithBackend,
-  syncUntilTier,
 } from '@/services/subscription';
+import { reconcileSubscription } from '@/services/subscriptionSync';
 import { LEGAL_URLS } from '@/constants/legal';
 import { OfferCodeRedeem } from '@/components/OfferCodeRedeem';
-import type { SyncResult } from '@/services/subscription';
 
 interface PaywallModalProps {
   visible: boolean;
@@ -61,6 +59,10 @@ const COPY = {
     f3Desc: 'Elindeki malzemeleri yaz; sağlık durumun, alerjilerin ve sevmediğin besinler dikkate alınarak uyarlansın.',
     buyPlus: (p: string) => `Plus'a Geç (${p})`,
     buyPro: (p: string) => `Pro'ya Geç (${p})`,
+    currentPlan: 'MEVCUT PLANIN',
+    includedInPro: 'PRO’YA DAHİL',
+    activePlanBtn: (t: string) => `Aktif planın: ${t}`,
+    upgradeToPro: (p: string) => `Pro'ya Yükselt (${p})`,
     autoRenew:
       'Abonelik, mevcut dönem bitmeden en az 24 saat önce iptal edilmedikçe her ay aynı ücretle otomatik yenilenir. Ödeme, satın alma onayıyla Apple Kimliği hesabından tahsil edilir. Aboneliğini App Store hesap ayarlarından yönetebilir ve iptal edebilirsin.',
     terms: 'Kullanım Koşulları (EULA)',
@@ -103,6 +105,10 @@ const COPY = {
     f3Desc: 'List what you have; meals respect your health conditions, allergies and disliked foods.',
     buyPlus: (p: string) => `Get Plus (${p})`,
     buyPro: (p: string) => `Get Pro (${p})`,
+    currentPlan: 'CURRENT PLAN',
+    includedInPro: 'INCLUDED IN PRO',
+    activePlanBtn: (t: string) => `Your plan: ${t}`,
+    upgradeToPro: (p: string) => `Upgrade to Pro (${p})`,
     autoRenew:
       'Subscription renews automatically every month at the same price unless cancelled at least 24 hours before the end of the current period. Payment is charged to your Apple ID at confirmation of purchase. Manage or cancel anytime in your App Store account settings.',
     terms: 'Terms of Use (EULA)',
@@ -142,8 +148,10 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
   const [plusPackage, setPlusPackage] = useState<PurchasesPackage | null>(null);
   const [proPackage, setProPackage] = useState<PurchasesPackage | null>(null);
 
-  const setUser = useUserStore((s) => s.setUser);
-  const setSubscriptionTier = useUserStore((s) => s.setSubscriptionTier);
+  // Global store'daki mevcut plan: Plus kullanıcıya Plus, Pro kullanıcıya hiçbir plan satılmaz
+  const currentTier = resolveSubscriptionTier(useUserStore((s) => s.user));
+  const RANK = { free: 0, plus: 1, pro: 2 } as const;
+  const isOwnedOrLower = (t: 'plus' | 'pro') => RANK[t] <= RANK[currentTier];
 
   const loadOfferings = useCallback(async () => {
     setLoadingOfferings(true);
@@ -164,38 +172,30 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
 
   useEffect(() => {
     if (visible) {
-      setSelectedTier(initialTier);
+      setSelectedTier(currentTier === 'plus' ? 'pro' : initialTier);
       loadOfferings();
     }
-  }, [visible, initialTier, loadOfferings]);
+  }, [visible, initialTier, currentTier, loadOfferings]);
 
-  // Mağaza onayından sonra yetkiyi SUNUCUDA doğrulat ve uygulama durumunu sunucu cevabıyla güncelle
+  // Mağaza onayından sonra yetkiyi SUNUCUDA doğrulat; sonuç global store'a yazılır ve tüm ekranlar
+  // (ChatScreen rozeti ve kotası, Profil) anında güncellenir. RevenueCat gecikirse mağazanın onayladığı
+  // plan hemen gösterilir, sunucu arka planda doğrulayana kadar otomatik yeniden denenir.
   const applyVerifiedTier = async (storeTier: 'free' | 'plus' | 'pro', mode: 'purchase' | 'restore') => {
-    // Satın almada RevenueCat gecikmesine karşı sunucu yeni planı görene kadar bekle
-    const result =
-      mode === 'purchase' && storeTier !== 'free' ? await syncUntilTier(storeTier) : await syncSubscriptionWithBackend();
-    if (result.user) await setUser(result.user);
-
-    const verifiedTier = result.verified ? result.tier : storeTier;
-    if (!result.verified && storeTier !== 'free') {
-      // Sunucu doğrulaması geçici olarak başarısızsa yalnızca görünüm için mağaza sonucunu yansıt;
-      // AI limitleri yine sunucudaki doğrulanmış tier'a göre uygulanır.
-      await setSubscriptionTier(storeTier);
-    }
-
-    if (verifiedTier === 'plus' || verifiedTier === 'pro') {
+    const r = await reconcileSubscription({ storeTier: storeTier !== 'free' ? storeTier : null });
+    const shown = r.tier;
+    if (shown === 'plus' || shown === 'pro') {
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (_) {}
       if (mode === 'purchase') {
         Alert.alert(
-          result.verified ? c.welcomeTitle : c.verifyTitle,
-          result.verified ? c.welcomeDesc(tierLabel(verifiedTier)) : c.verifyDesc
+          r.pendingVerification ? c.verifyTitle : c.welcomeTitle,
+          r.pendingVerification ? c.verifyDesc : c.welcomeDesc(tierLabel(shown))
         );
       } else {
-        Alert.alert(c.restoredTitle, c.restoredDesc(tierLabel(verifiedTier)));
+        Alert.alert(c.restoredTitle, c.restoredDesc(tierLabel(shown)));
       }
-      onSuccess?.(verifiedTier);
+      onSuccess?.(shown);
       onClose();
       return true;
     }
@@ -203,6 +203,7 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
   };
 
   const handlePurchase = async () => {
+    if (isOwnedOrLower(selectedTier)) return;
     setLoading(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -241,10 +242,10 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
   };
 
   // Teklif kodu mağazada kullanılıp uygulamaya dönülünce: sunucuda doğrulanmış sonucu uygula
-  const handleOfferRedeemed = async (result: SyncResult) => {
-    if (result.user) await setUser(result.user);
-    if (result.verified && (result.tier === 'plus' || result.tier === 'pro')) {
-      const tier = result.tier;
+  const handleOfferRedeemed = async () => {
+    const r = await reconcileSubscription();
+    if (r.tier === 'plus' || r.tier === 'pro') {
+      const tier = r.tier;
       // Başarı mesajı görünsün, ardından paywall kapansın
       setTimeout(() => {
         onSuccess?.(tier);
@@ -288,13 +289,20 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => {
+                  if (isOwnedOrLower('plus')) return;
                   try {
                     Haptics.selectionAsync();
                   } catch (_) {}
                   setSelectedTier('plus');
                 }}
-                style={[styles.planCard, selectedTier === 'plus' && styles.planCardActive]}
+                disabled={isOwnedOrLower('plus')}
+                style={[styles.planCard, selectedTier === 'plus' && styles.planCardActive, isOwnedOrLower('plus') && styles.planCardOwned]}
               >
+                {isOwnedOrLower('plus') && (
+                  <View style={styles.ownedBadge}>
+                    <Text style={styles.ownedBadgeText}>{currentTier === 'plus' ? c.currentPlan : c.includedInPro}</Text>
+                  </View>
+                )}
                 <View style={styles.planHeaderRow}>
                   <Text style={styles.planName}>DietCo Plus</Text>
                   <View style={[styles.radioCircle, selectedTier === 'plus' && styles.radioCircleActive]}>
@@ -317,11 +325,18 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
                   } catch (_) {}
                   setSelectedTier('pro');
                 }}
-                style={[styles.planCard, selectedTier === 'pro' && styles.planCardActive]}
+                disabled={isOwnedOrLower('pro')}
+                style={[styles.planCard, selectedTier === 'pro' && styles.planCardActive, isOwnedOrLower('pro') && styles.planCardOwned]}
               >
-                <View style={styles.popularBadge}>
-                  <Text style={styles.popularBadgeText}>{c.popular}</Text>
-                </View>
+                {isOwnedOrLower('pro') ? (
+                  <View style={styles.ownedBadge}>
+                    <Text style={styles.ownedBadgeText}>{c.currentPlan}</Text>
+                  </View>
+                ) : (
+                  <View style={styles.popularBadge}>
+                    <Text style={styles.popularBadgeText}>{c.popular}</Text>
+                  </View>
+                )}
                 <View style={styles.planHeaderRow}>
                   <Text style={styles.planName}>DietCo Pro</Text>
                   <View style={[styles.radioCircle, selectedTier === 'pro' && styles.radioCircleActive]}>
@@ -344,16 +359,26 @@ export function PaywallModal({ visible, onClose, onSuccess, initialTier = 'pro' 
             </View>
 
             <TouchableOpacity
-              style={[styles.buyBtn, (loading || loadingOfferings) && { opacity: 0.7 }]}
+              style={[
+                styles.buyBtn,
+                (loading || loadingOfferings) && { opacity: 0.7 },
+                isOwnedOrLower(selectedTier) && styles.buyBtnOwned,
+              ]}
               onPress={handlePurchase}
-              disabled={loading || loadingOfferings}
+              disabled={loading || loadingOfferings || isOwnedOrLower(selectedTier)}
               activeOpacity={0.85}
             >
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.buyBtnText}>
-                  {selectedTier === 'plus' ? c.buyPlus(activeDisplayPrice) : c.buyPro(activeDisplayPrice)}
+                  {isOwnedOrLower(selectedTier)
+                    ? c.activePlanBtn(tierLabel(currentTier === 'pro' ? 'pro' : 'plus'))
+                    : selectedTier === 'plus'
+                      ? c.buyPlus(activeDisplayPrice)
+                      : currentTier === 'plus'
+                        ? c.upgradeToPro(activeDisplayPrice)
+                        : c.buyPro(activeDisplayPrice)}
                 </Text>
               )}
             </TouchableOpacity>
@@ -432,6 +457,19 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     position: 'relative',
   },
+  planCardOwned: { opacity: 0.6, backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
+  ownedBadge: {
+    position: 'absolute',
+    top: -9,
+    left: 10,
+    backgroundColor: '#475569',
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 7,
+    zIndex: 2,
+  },
+  ownedBadgeText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.5 },
+  buyBtnOwned: { backgroundColor: '#94A3B8' },
   planCardActive: {
     backgroundColor: '#ECFDF5',
     borderColor: '#059669',

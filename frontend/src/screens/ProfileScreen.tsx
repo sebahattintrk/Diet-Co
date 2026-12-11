@@ -31,10 +31,10 @@ import { HEALTH_DISCLAIMER, LEGAL_URLS } from '../constants/legal';
 import {
   openManageSubscriptions,
   restorePurchases,
-  syncSubscriptionWithBackend,
-  type SyncResult,
 } from '../services/subscription';
 import { OfferCodeRedeem } from '../components/OfferCodeRedeem';
+import { getPermissionStatus, openNotificationSettings, sendTestPush } from '../services/pushNotifications';
+import { reconcileSubscription } from '../services/subscriptionSync';
 
 const PROFILE_TR = {
   profile: {
@@ -78,7 +78,20 @@ const PROFILE_TR = {
     daysUnit: '{{count}} gün',
     plusMember: 'PLUS ÜYE',
     subscriptionSection: 'ABONELİK',
-    upgradeTitle: 'Plus veya Pro’ya Geç',
+    upgradeTitle: 'Plus’a veya Pro’ya Geç',
+    plusActiveSub: 'Günde 15 AI Koç mesajı · Pro ile 30',
+    proActiveSub: 'Günde 30 AI Koç mesajı · en üst plan',
+    upgradeToProBtn: 'Pro’ya Yükselt',
+    notificationsSection: 'BİLDİRİMLER',
+    notifTitle: 'Bildirimler',
+    notifOn: 'Açık · Test bildirimi göndermek için dokun',
+    notifOff: 'Kapalı · Açmak için dokun',
+    notifDenied: 'İzin verilmedi · Ayarlar’dan aç',
+    notifTestOkTitle: 'Test bildirimi gönderildi',
+    notifTestOkDesc: 'Birkaç saniye içinde bildirim gelmeli. Gelmezse cihazın Odak/Rahatsız Etmeyin modunu kontrol et.',
+    notifTestFailTitle: 'Bildirim gönderilemedi',
+    notifDeniedDesc: 'DietCo için bildirim izni kapalı. Ayarlar → DietCo → Bildirimler’den açabilirsin.',
+    openSettingsBtn: 'Ayarları Aç',
     upgradeSub: 'Günde 15 veya 30 AI Koç mesajı',
     manageSubTitle: 'Aboneliği Yönet',
     manageSubSub: 'App Store üzerinden değiştir veya iptal et',
@@ -181,6 +194,19 @@ const PROFILE_EN = {
     activeAccount: 'ACTIVE ACCOUNT',
     subscriptionSection: 'SUBSCRIPTION',
     upgradeTitle: 'Upgrade to Plus or Pro',
+    plusActiveSub: '15 AI Coach messages per day · 30 with Pro',
+    proActiveSub: '30 AI Coach messages per day · top plan',
+    upgradeToProBtn: 'Upgrade to Pro',
+    notificationsSection: 'NOTIFICATIONS',
+    notifTitle: 'Notifications',
+    notifOn: 'On · Tap to send a test notification',
+    notifOff: 'Off · Tap to turn on',
+    notifDenied: 'Not allowed · Enable in Settings',
+    notifTestOkTitle: 'Test notification sent',
+    notifTestOkDesc: 'It should arrive within a few seconds. If not, check Focus / Do Not Disturb.',
+    notifTestFailTitle: 'Notification could not be sent',
+    notifDeniedDesc: 'Notifications are disabled for DietCo. Enable them in Settings → DietCo → Notifications.',
+    openSettingsBtn: 'Open Settings',
     upgradeSub: '15 or 30 AI Coach messages per day',
     manageSubTitle: 'Manage Subscription',
     manageSubSub: 'Change or cancel in the App Store',
@@ -323,12 +349,15 @@ export const ProfileScreen = () => {
 
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [consentVisible, setConsentVisible] = useState(false);
+  const [notifStatus, setNotifStatus] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
+  const [testingPush, setTestingPush] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
   const [adminCoupons, setAdminCoupons] = useState<any[]>([]);
   const [loadingAdminStats, setLoadingAdminStats] = useState(false);
 
-  const activeUser = dbUser || user || {};
+  // Global store önce gelir: satın alma/yükseltme sonrası plan anında görünür (dbUser bayat kalabilir)
+  const activeUser = { ...(dbUser || {}), ...(user || {}) };
 
   const isActualAdmin =
     Number(activeUser?.is_admin) === 1 ||
@@ -475,14 +504,11 @@ export const ProfileScreen = () => {
   const handleRestore = async () => {
     setRestoring(true);
     try {
-      await restorePurchases();
-      const result = await syncSubscriptionWithBackend();
-      if (result.user) {
-        setDbUser((prev: any) => ({ ...(prev || {}), ...result.user }));
-        if (typeof setUser === 'function') await setUser(result.user);
-      }
-      if (result.tier === 'plus' || result.tier === 'pro') {
-        Alert.alert(t('profile.restoredTitle'), t('profile.restoredDesc', { tier: result.tier === 'plus' ? 'DietCo Plus' : 'DietCo Pro' }));
+      const { storeTier } = await restorePurchases();
+      const r = await reconcileSubscription({ storeTier: storeTier !== 'free' ? storeTier : null });
+      if (r.sync.user) setDbUser((prev: any) => ({ ...(prev || {}), ...r.sync.user, subscription_tier: r.tier }));
+      if (r.tier === 'plus' || r.tier === 'pro') {
+        Alert.alert(t('profile.restoredTitle'), t('profile.restoredDesc', { tier: r.tier === 'plus' ? 'DietCo Plus' : 'DietCo Pro' }));
       } else {
         Alert.alert(t('profile.restoreTitle'), t('profile.restoreNone'));
       }
@@ -493,12 +519,38 @@ export const ProfileScreen = () => {
     }
   };
 
-  const handleOfferRedeemed = async (result: SyncResult) => {
-    if (result.user) {
-      setDbUser((prev: any) => ({ ...(prev || {}), ...result.user }));
-      if (typeof setUser === 'function') await setUser(result.user);
-    }
+  const handleOfferRedeemed = async () => {
+    const r = await reconcileSubscription();
+    if (r.sync.user) setDbUser((prev: any) => ({ ...(prev || {}), ...r.sync.user, subscription_tier: r.tier }));
     fetchLiveProfile();
+  };
+
+  const refreshNotifStatus = useCallback(() => {
+    getPermissionStatus()
+      .then(setNotifStatus)
+      .catch(() => {});
+  }, []);
+
+  useFocusEffect(refreshNotifStatus);
+
+  const handleNotificationsPress = async () => {
+    if (notifStatus === 'denied') {
+      Alert.alert(t('profile.notifTitle'), t('profile.notifDeniedDesc'), [
+        { text: t('profile.cancelBtn'), style: 'cancel' },
+        { text: t('profile.openSettingsBtn'), onPress: openNotificationSettings },
+      ]);
+      return;
+    }
+    setTestingPush(true);
+    try {
+      const r = await sendTestPush(currentUserId);
+      refreshNotifStatus();
+      if (r.ok) Alert.alert(t('profile.notifTestOkTitle'), t('profile.notifTestOkDesc'));
+      else if (r.code === 'PERMISSION_DENIED') Alert.alert(t('profile.notifTitle'), t('profile.notifDeniedDesc'));
+      else Alert.alert(t('profile.notifTestFailTitle'), [r.message, r.code].filter(Boolean).join('\n'));
+    } finally {
+      setTestingPush(false);
+    }
   };
 
   const handleAiConsentPress = () => {
@@ -719,8 +771,8 @@ export const ProfileScreen = () => {
               </LinearGradient>
             </View>
 
-            {/* Üyelik kartı */}
-            {userTier !== 'pro' ? (
+            {/* Üyelik kartı: yalnızca Free kullanıcıya satın alma çağrısı; Plus'a yalnızca Pro'ya yükseltme */}
+            {userTier === 'free' ? (
               <TouchableOpacity activeOpacity={0.9} onPress={() => setPaywallVisible(true)} style={styles.memberCard}>
                 <LinearGradient colors={['#34D399', '#059669']} style={styles.memberIcon}>
                   <Ionicons name="sparkles" size={18} color="#FFFFFF" />
@@ -740,16 +792,32 @@ export const ProfileScreen = () => {
               </TouchableOpacity>
             ) : (
               <View style={styles.memberCard}>
-                <LinearGradient colors={['#FDE68A', '#E6A93A']} style={styles.memberIcon}>
-                  <Ionicons name="diamond" size={17} color="#5B3B00" />
+                <LinearGradient
+                  colors={userTier === 'pro' ? ['#FDE68A', '#E6A93A'] : ['#A7F3D0', '#34D399']}
+                  style={styles.memberIcon}
+                >
+                  <Ionicons name={userTier === 'pro' ? 'diamond' : 'star'} size={17} color={userTier === 'pro' ? '#5B3B00' : '#064E3B'} />
                 </LinearGradient>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.memberTitle}>{t('profile.activePlanTitle', { tier: tierName })}</Text>
-                  <Text style={styles.memberSub}>{t('profile.activePlanSub')}</Text>
+                  <Text style={styles.memberSub}>{userTier === 'pro' ? t('profile.proActiveSub') : t('profile.plusActiveSub')}</Text>
                 </View>
-                <TouchableOpacity onPress={() => openManageSubscriptions()} style={styles.memberGhostBtn} activeOpacity={0.8}>
-                  <Text style={styles.memberGhostText}>{t('profile.manageBtn')}</Text>
-                </TouchableOpacity>
+                {userTier === 'plus' ? (
+                  <TouchableOpacity onPress={() => setPaywallVisible(true)} activeOpacity={0.9}>
+                    <LinearGradient
+                      colors={['#10B981', '#059669', '#047857']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.memberCta}
+                    >
+                      <Text style={styles.memberCtaText}>{t('profile.upgradeToProBtn')}</Text>
+                    </LinearGradient>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity onPress={() => openManageSubscriptions()} style={styles.memberGhostBtn} activeOpacity={0.8}>
+                    <Text style={styles.memberGhostText}>{t('profile.manageBtn')}</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
@@ -848,6 +916,25 @@ export const ProfileScreen = () => {
                 icon="medkit-outline"
                 title={t('profile.disclaimerTitle')}
                 onPress={() => Alert.alert(t('profile.disclaimerTitle'), HEALTH_DISCLAIMER[currentLang])}
+              />
+            </View>
+
+            {/* Bildirimler */}
+            <Text style={styles.groupLabel}>{t('profile.notificationsSection')}</Text>
+            <View style={styles.group}>
+              <SettingsRow
+                icon={notifStatus === 'granted' ? 'notifications-outline' : 'notifications-off-outline'}
+                title={t('profile.notifTitle')}
+                subtitle={
+                  notifStatus === 'granted'
+                    ? t('profile.notifOn')
+                    : notifStatus === 'denied'
+                      ? t('profile.notifDenied')
+                      : t('profile.notifOff')
+                }
+                onPress={handleNotificationsPress}
+                loading={testingPush}
+                badge={notifStatus === 'granted' ? 'on' : 'off'}
               />
             </View>
 

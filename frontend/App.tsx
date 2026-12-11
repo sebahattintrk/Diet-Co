@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   View,
   Text,
   StatusBar,
@@ -17,11 +18,12 @@ import { useUserStore } from './src/store/userStore';
 import DietCoLogo from './src/components/DietCoLogo';
 import { PageTransitionProvider } from './src/context/PageTransitionContext';
 import PageTransitionOverlay from './src/components/PageTransitionOverlay';
+import { reconcileSubscription } from './src/services/subscriptionSync';
+import { startPushLifecycle } from './src/services/pushNotifications';
 import {
   addCustomerInfoSyncListener,
   configurePurchases,
   identifyPurchasesUser,
-  syncSubscriptionWithBackend,
 } from './src/services/subscription';
 
 const queryClient = new QueryClient();
@@ -148,31 +150,40 @@ export default function App() {
     hydrate();
   }, [hydrate]);
 
-  // Oturum açıkken: RevenueCat kimliğini bağla ve aboneliği sunucuda doğrulat
+  // Oturum açıkken: RevenueCat kimliğini bağla ve aboneliği sunucuda doğrulat (global store'a yazar)
   useEffect(() => {
     if (!userId) return;
-    let cancelled = false;
     (async () => {
       await identifyPurchasesUser(userId);
-      const result = await syncSubscriptionWithBackend();
-      if (!cancelled && result.verified && result.user) {
-        await useUserStore.getState().setUser(result.user);
-      }
+      await reconcileSubscription();
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [userId]);
 
-  // Mağazadan gelen yenileme / iptal / geri yükleme değişiklikleri
+  // Mağazadan gelen satın alma / yenileme / iptal / geri yükleme değişiklikleri → anında uzlaştır
   useEffect(() => {
     if (!userId) return;
-    return addCustomerInfoSyncListener(async (result) => {
-      if (result.verified && result.user) {
-        await useUserStore.getState().setUser(result.user);
-        queryClient.invalidateQueries();
-      }
+    return addCustomerInfoSyncListener(async (storeTier) => {
+      await reconcileSubscription({ storeTier });
+      queryClient.invalidateQueries();
     });
+  }, [userId]);
+
+  // Ön plana dönüşte sessiz abonelik senkronizasyonu (en fazla 30 sn'de bir)
+  useEffect(() => {
+    if (!userId) return;
+    let last = Date.now();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || Date.now() - last < 30000) return;
+      last = Date.now();
+      reconcileSubscription().catch(() => {});
+    });
+    return () => sub.remove();
+  }, [userId]);
+
+  // Push bildirimleri: izin, token kaydı, token yenileme
+  useEffect(() => {
+    if (!userId) return;
+    return startPushLifecycle(Number(userId));
   }, [userId]);
 
   return (

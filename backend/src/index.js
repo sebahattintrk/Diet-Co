@@ -54,6 +54,8 @@ app.get('/health', async (_req, res) => {
 // ---------------------------------------------------------------------------
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/subscription', require('./routes/subscription'));
+// Harici cron tetikleyicisi (oturumsuz, CRON_SECRET ile) - korumali oneklerden ONCE baglanmali
+app.use('/api/notifications', require('./routes/notifications').cronRouter);
 
 // ---------------------------------------------------------------------------
 // Oturum gerektiren tüm uçlar
@@ -69,6 +71,7 @@ const PROTECTED_PREFIXES = [
   '/api/premium',
   '/api/exercises',
   '/api/supplements',
+  '/api/notifications',
 ];
 app.use(PROTECTED_PREFIXES, requireAuth, bindUserScope);
 
@@ -93,6 +96,7 @@ app.use('/api/coupon', require('./routes/coupon'));
 app.use('/api/premium', require('./routes/premium'));
 app.use('/api/exercises', require('./routes/exercises'));
 app.use('/api/supplements', require('./routes/supplements'));
+app.use('/api/notifications', require('./routes/notifications'));
 
 // 404
 app.use((req, res) => {
@@ -184,6 +188,12 @@ async function start() {
   const purgeCodes = () => require('./services/emailCodes').purgeExpired().catch(() => {});
   setInterval(purgeCodes, 60 * 60 * 1000).unref();
   purgeCodes();
+
+  // Push bildirim zamanlayicisi (Europe/Istanbul)
+  if (!process.env.CRON_SECRET) {
+    console.warn('⚠️ CRON_SECRET tanımlı değil → POST /api/notifications/cron kapalı. Render ücretsiz planında servis uyuduğunda bildirimler gecikir.');
+  }
+  require('./services/notificationScheduler').startPushScheduler();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`> DietCo API ${PORT} portunda dinliyor`);

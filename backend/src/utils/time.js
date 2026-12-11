@@ -81,7 +81,19 @@ function getNextAiQuotaResetIso(date = new Date()) {
   return nextResetIsoFor(date, AI_QUOTA_RESET_HOUR);
 }
 
+// Istanbul duvar saati: { date: 'YYYY-MM-DD' (takvim günü), hour, minute, minutesOfDay }
+function getIstanbulClock(date = new Date()) {
+  const p = istanbulParts(date);
+  return {
+    date: `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`,
+    hour: p.hour,
+    minute: p.minute,
+    minutesOfDay: p.hour * 60 + p.minute,
+  };
+}
+
 module.exports = {
+  getIstanbulClock,
   APP_TIME_ZONE,
   DAY_RESET_HOUR,
   AI_QUOTA_RESET_HOUR,

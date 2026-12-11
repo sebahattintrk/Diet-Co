@@ -156,6 +156,13 @@ function publicUser(user) {
   if (!user) return user;
   const copy = { ...user };
   for (const f of PRIVATE_USER_FIELDS) delete copy[f];
+  // İstemci her zaman GEÇERLİ planı görür (süresi dolmuş / doğrulanmamış kayıt → free).
+  // Ekranlar (rozet, profil, paywall) bu alanı kullanır; kota zaten sunucuda aynı kuralla uygulanır.
+  if ('subscription_tier' in copy) {
+    const tier = require('../services/subscription').effectiveTier(user);
+    copy.subscription_tier = tier;
+    copy.is_premium = tier !== 'free';
+  }
   return copy;
 }
 
