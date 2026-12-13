@@ -16,7 +16,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.dietco.app",
-      "buildNumber": "33",
+      "buildNumber": "34",
       "deploymentTarget": "18.0",
       "icon": "./assets/Diet-Co-icon.png",
       "entitlements": {
