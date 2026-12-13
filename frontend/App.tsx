@@ -18,19 +18,18 @@ import { useUserStore } from './src/store/userStore';
 import DietCoLogo from './src/components/DietCoLogo';
 import { PageTransitionProvider } from './src/context/PageTransitionContext';
 import PageTransitionOverlay from './src/components/PageTransitionOverlay';
-import { reconcileSubscription } from './src/services/subscriptionSync';
+import { reconcileSubscription, resetSubscriptionSync } from './src/services/subscriptionSync';
 import { startPushLifecycle } from './src/services/pushNotifications';
-import {
-  addCustomerInfoSyncListener,
-  configurePurchases,
-  identifyPurchasesUser,
-} from './src/services/subscription';
+import { addCustomerInfoSyncListener, identifyPurchasesUser } from './src/services/subscription';
+
+const TIER_RANK: Record<string, number> = { free: 0, plus: 1, pro: 2 };
 
 const queryClient = new QueryClient();
 const { width: WINDOW_WIDTH, height: WINDOW_HEIGHT } = Dimensions.get('window');
 
-// RevenueCat, React ağacı oluşmadan ÖNCE bir kez yapılandırılır (logIn yarışını önler).
-configurePurchases();
+// RevenueCat burada anonim olarak YAPILANDIRILMAZ: oturum açıksa hydrate() SDK'yı doğrudan
+// kullanıcı kimliğiyle başlatır (identifyPurchasesUser → configurePurchases(userId)).
+// Anonim ara kimlik, aboneliği oturumdaki kullanıcıdan koparıp sunucuya "free" gösteriyordu.
 
 const SPLASH_DURATION_MS = 1200;
 
@@ -144,20 +143,37 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
 
   const userId = user?.id;
+  const tier = user?.subscription_tier || 'free';
+  const prevTierRef = useRef<string | null>(null);
 
   useEffect(() => {
     hydrateAppLanguage();
     hydrate();
   }, [hydrate]);
 
-  // Oturum açıkken: RevenueCat kimliğini bağla ve aboneliği sunucuda doğrulat (global store'a yazar)
+  // Oturum açıkken: RevenueCat kimliğini bağla, mağazanın gördüğü planı oku ve sunucuda doğrulat.
+  // Mağaza ücretli plan gösterip sunucu göstermiyorsa satın alımlar sessizce yeniden eşlenir.
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      // Çıkışta bekleyen doğrulama/yeniden denemeler bir sonraki hesaba taşınmasın
+      resetSubscriptionSync();
+      return;
+    }
     (async () => {
       await identifyPurchasesUser(userId);
-      await reconcileSubscription();
+      await reconcileSubscription({ checkStore: true });
     })();
   }, [userId]);
+
+  // Plan yükseldiğinde (ör. açılışta doğrulama tamamlandı) plan/dashboard gibi
+  // ücretli içeriğe bağlı sorguları tazele; aksi halde plan sayfası boş kalırdı.
+  useEffect(() => {
+    const prev = prevTierRef.current;
+    prevTierRef.current = tier;
+    if (prev !== null && (TIER_RANK[tier] ?? 0) > (TIER_RANK[prev] ?? 0)) {
+      queryClient.invalidateQueries();
+    }
+  }, [tier]);
 
   // Mağazadan gelen satın alma / yenileme / iptal / geri yükleme değişiklikleri → anında uzlaştır
   useEffect(() => {
@@ -175,7 +191,7 @@ export default function App() {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || Date.now() - last < 30000) return;
       last = Date.now();
-      reconcileSubscription().catch(() => {});
+      reconcileSubscription({ checkStore: true }).catch(() => {});
     });
     return () => sub.remove();
   }, [userId]);

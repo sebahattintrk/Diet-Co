@@ -11,10 +11,19 @@
 // AI kotası gibi yetkiler her zaman sunucuda uygulanır (istemci kendini Pro yapamaz).
 import { useUserStore } from '@/store/userStore';
 import { emitAppEvent } from '@/services/appEvents';
-import { syncSubscriptionWithBackend, type SyncResult, type Tier } from '@/services/subscription';
+import {
+  getStoreTier,
+  resyncStorePurchases,
+  syncSubscriptionWithBackend,
+  type SyncResult,
+  type Tier,
+} from '@/services/subscription';
 
 const RANK: Record<Tier, number> = { free: 0, plus: 1, pro: 2 };
 const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 30000, 60000];
+// Sessiz mağaza senkronizasyonu (syncPurchases) en fazla bu sıklıkta yapılır
+const HEAL_MIN_INTERVAL_MS = 60_000;
+let lastHealAt = 0;
 
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingStoreTier: Tier | null = null;
@@ -72,7 +81,7 @@ function scheduleRetry(attempt: number) {
     retryTimer = null;
     const target = pendingStoreTier;
     if (!target || !useUserStore.getState().token) return;
-    const sync = await syncSubscriptionWithBackend();
+    const sync = await syncWithSelfHeal(target);
     const r = await applyResult(sync, target);
     if (r.pendingVerification) scheduleRetry(attempt + 1);
     else pendingStoreTier = null;
@@ -80,16 +89,40 @@ function scheduleRetry(attempt: number) {
 }
 
 /**
+ * Sunucu, mağazanın onayladığından düşük bir plan doğruladıysa (abonelik RevenueCat'te başka
+ * bir kimliğe bağlı kalmış), "Geri Yükle"yi kullanıcı yerine sessizce yapar ve yeniden doğrular.
+ * Kullanıcının her açılışta "Satın Alımları Geri Yükle"ye basması gerekmez.
+ */
+async function syncWithSelfHeal(storeTier: Tier | null): Promise<SyncResult> {
+  const sync = await syncSubscriptionWithBackend();
+  if (!sync.verified || !storeTier || RANK[storeTier] <= RANK[sync.tier || 'free']) return sync;
+  if (Date.now() - lastHealAt < HEAL_MIN_INTERVAL_MS) return sync;
+  lastHealAt = Date.now();
+  const healedStoreTier = await resyncStorePurchases();
+  if (!healedStoreTier || healedStoreTier === 'free') return sync;
+  return syncSubscriptionWithBackend();
+}
+
+/**
  * Sunucuyla abonelik durumunu uzlaştırır ve global store'a yazar.
  * storeTier: mağazanın (CustomerInfo / satın alma sonucu) bildirdiği plan, biliniyorsa.
+ * checkStore: storeTier verilmediyse cihazdaki mağazaya (RevenueCat SDK) sorulur
+ *             (uygulama açılışı / ön plana dönüş).
  */
-export function reconcileSubscription(opts: { storeTier?: Tier | null } = {}): Promise<ReconcileResult> {
-  const storeTier = opts.storeTier ?? null;
+export function reconcileSubscription(
+  opts: { storeTier?: Tier | null; checkStore?: boolean } = {}
+): Promise<ReconcileResult> {
+  let storeTier = opts.storeTier ?? null;
   if (storeTier && RANK[storeTier] > RANK[pendingStoreTier || 'free']) pendingStoreTier = storeTier;
 
   const run = async () => {
-    const sync = await syncSubscriptionWithBackend();
-    const r = await applyResult(sync, pendingStoreTier && RANK[pendingStoreTier] > 0 ? pendingStoreTier : storeTier);
+    if (!storeTier && opts.checkStore) {
+      storeTier = await getStoreTier();
+      if (storeTier && RANK[storeTier] > RANK[pendingStoreTier || 'free']) pendingStoreTier = storeTier;
+    }
+    const effectiveStoreTier = pendingStoreTier && RANK[pendingStoreTier] > 0 ? pendingStoreTier : storeTier;
+    const sync = await syncWithSelfHeal(effectiveStoreTier);
+    const r = await applyResult(sync, effectiveStoreTier);
     if (r.pendingVerification) scheduleRetry(0);
     else {
       pendingStoreTier = null;
@@ -112,5 +145,6 @@ export function resetSubscriptionSync() {
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
   pendingStoreTier = null;
+  lastHealAt = 0;
   useUserStore.getState().setPendingTier(null);
 }

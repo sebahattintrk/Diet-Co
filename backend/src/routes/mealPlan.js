@@ -4,7 +4,11 @@ const db = require('../db');
 const { generateSafeMeals, generateFallbackMeals, pickSafeFallback, normalizeMeal, SLOTS, SLOT_SHARE } = require('../services/mealGenerator');
 const { buildSafetyProfile, buildSafetyPromptBlock, findMealViolations } = require('../services/healthFilter');
 const { generate, isGeminiConfigured } = require('../services/gemini');
-const { effectiveTier } = require('../services/subscription');
+const {
+  effectiveTierWithLazyResync,
+  isRevenueCatConfigured,
+  syncUserSubscription,
+} = require('../services/subscription');
 const { getActiveDateString } = require('../utils/time');
 
 const RECENT_NAMES_TO_EXCLUDE = 16;
@@ -24,12 +28,32 @@ async function loadUser(userId) {
   return r.rows[0] || null;
 }
 
-function trialInfo(user) {
+// Ücretsiz deneme bitmiş görünen kullanıcı için RevenueCat'e en fazla bu sıklıkta sorulur
+const PAID_RECHECK_INTERVAL_MS = 10 * 60 * 1000;
+const PAID_RECHECK_TIMEOUT_MS = 4000;
+
+// Planın kilidi DB'deki tier'a bağlı. DB bayat olabilir (kaçırılmış webhook, istemci senkronu
+// henüz gelmedi): süresi dolmuş görünen ücretli kayıt ve denemesi bitmiş "free" kayıt
+// RevenueCat'ten yeniden doğrulanır; aksi halde ücretli kullanıcı boş plan sayfası görürdü.
+async function trialInfo(user) {
   const created = new Date(user.created_at || Date.now());
   const diffDays = Math.floor((Date.now() - created.getTime()) / 86400000);
-  const tier = effectiveTier(user);
+  let tier = await effectiveTierWithLazyResync(user);
+
+  const trialOver = diffDays > FREE_TRIAL_DAYS;
+  const lastSync = user.subscription_synced_at ? Date.parse(user.subscription_synced_at) : 0;
+  if (tier === 'free' && trialOver && isRevenueCatConfigured() && Date.now() - (lastSync || 0) > PAID_RECHECK_INTERVAL_MS) {
+    try {
+      const result = await Promise.race([
+        syncUserSubscription(user.id),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('resync_timeout')), PAID_RECHECK_TIMEOUT_MS)),
+      ]);
+      if (result?.ok) tier = result.tier;
+    } catch (_) {}
+  }
+
   const isPaid = tier === 'plus' || tier === 'pro';
-  return { tier, isPaid, diffDays, trialDaysLeft: Math.max(0, FREE_TRIAL_DAYS - diffDays), expired: !isPaid && diffDays > FREE_TRIAL_DAYS };
+  return { tier, isPaid, diffDays, trialDaysLeft: Math.max(0, FREE_TRIAL_DAYS - diffDays), expired: !isPaid && trialOver };
 }
 
 function trialExpiredResponse(res, lang) {
@@ -182,7 +206,7 @@ router.get('/:userId', async (req, res) => {
     const user = await loadUser(userId);
     if (!user) return res.status(404).json({ error: lang === 'en' ? 'User not found' : 'Kullanıcı bulunamadı' });
 
-    const trial = trialInfo(user);
+    const trial = await trialInfo(user);
     if (trial.expired) return trialExpiredResponse(res, lang);
 
     const todayStr = getActiveDateString();
@@ -249,7 +273,7 @@ router.post('/:userId/custom-slot', async (req, res) => {
     const user = await loadUser(userId);
     if (!user) return res.status(404).json({ error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.' });
 
-    const trial = trialInfo(user);
+    const trial = await trialInfo(user);
     if (trial.expired) return trialExpiredResponse(res, lang);
     if (!user.ai_consent_at) {
       return res.status(403).json({

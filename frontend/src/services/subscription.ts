@@ -41,14 +41,18 @@ let identifiedUserId: string | null = null;
 let identityOp: Promise<void> = Promise.resolve();
 let requestedUserId: string | null = null;
 
-export function configurePurchases(): Promise<boolean> {
+// appUserID biliniyorsa SDK doğrudan o kimlikle başlatılır: arada anonim bir RevenueCat
+// kimliği oluşmaz. Anonim kimlik açılışta mağaza işlemlerini kendi adına gönderirse
+// (RevenueCat "Transfer" davranışı) abonelik oturumdaki kullanıcıdan koparılıyor, sunucu
+// kullanıcıyı "free" görüyordu ve kullanıcı her seferinde "Geri Yükle"ye basmak zorunda kalıyordu.
+export function configurePurchases(appUserID?: string | null): Promise<boolean> {
   if (configurePromise) return configurePromise;
   configurePromise = (async () => {
     try {
       const apiKey = Platform.OS === 'ios' ? REVENUECAT_IOS_KEY : REVENUECAT_ANDROID_KEY;
       if (!apiKey) return false;
       if (__DEV__) Purchases.setLogLevel(LOG_LEVEL.DEBUG);
-      Purchases.configure({ apiKey });
+      Purchases.configure(appUserID ? { apiKey, appUserID } : { apiKey });
       return true;
     } catch (err) {
       console.log('RevenueCat başlatılamadı:', err);
@@ -62,11 +66,16 @@ export function identifyPurchasesUser(userId: number | string | null | undefined
   if (!userId) return identityOp;
   const id = String(userId);
   requestedUserId = id;
+  // Henüz yapılandırılmadıysa SDK'yı hemen bu kimlikle başlat (anonim ara kimlik yok)
+  configurePurchases(id);
   identityOp = identityOp.then(async () => {
     const ok = await configurePurchases();
     if (!ok) return;
     try {
-      if (identifiedUserId === id && (await Purchases.getAppUserID()) === id) return;
+      if ((await Purchases.getAppUserID()) === id) {
+        identifiedUserId = id;
+        return;
+      }
       await Purchases.logIn(id);
       identifiedUserId = id;
     } catch (err) {
@@ -215,6 +224,40 @@ export async function restorePurchases() {
   await ensureIdentified();
   const customerInfo = await Purchases.restorePurchases();
   return { customerInfo, storeTier: resolveTierFromCustomerInfo(customerInfo) };
+}
+
+/**
+ * Cihazdaki mağazanın (RevenueCat SDK) bu oturumdaki kullanıcı için gördüğü plan.
+ * SDK henüz oturumdaki kullanıcıyla eşleşmediyse veya okunamazsa null döner.
+ */
+export async function getStoreTier(): Promise<Tier | null> {
+  try {
+    if (!(await configurePurchases())) return null;
+    await identityOp;
+    if (!identifiedUserId || identifiedUserId !== requestedUserId) return null;
+    return resolveTierFromCustomerInfo(await Purchases.getCustomerInfo());
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * "Geri Yükle"nin kullanıcıya hiçbir şey sormadan yapılan karşılığı: cihazdaki App Store
+ * işlemlerini oturumdaki kullanıcı kimliğiyle RevenueCat'e yeniden gönderir. Abonelik başka
+ * (ör. anonim) bir RevenueCat kimliğine bağlı kaldıysa bu kullanıcıya geri bağlanır ve
+ * sunucu doğrulaması düzelir. Apple ID girişi istemez.
+ */
+export async function resyncStorePurchases(): Promise<Tier | null> {
+  try {
+    if (!(await configurePurchases())) return null;
+    await ensureIdentified();
+    await Purchases.syncPurchases();
+    await Purchases.invalidateCustomerInfoCache().catch(() => {});
+    return resolveTierFromCustomerInfo(await Purchases.getCustomerInfo());
+  } catch (err) {
+    console.log('RevenueCat sessiz senkronizasyon hatası:', err);
+    return null;
+  }
 }
 
 // ── Teklif kodları (App Store Connect "Offer Codes" / Google Play promosyon kodları) ──
