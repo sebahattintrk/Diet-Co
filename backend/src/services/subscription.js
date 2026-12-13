@@ -78,7 +78,13 @@ function resolveTierFromSubscriber(subscriber, now = Date.now()) {
     const grace = ent?.grace_period_expires_date ? Date.parse(ent.grace_period_expires_date) : null;
     const active = exp === null || exp > now || (grace !== null && grace > now);
     if (!active) continue;
+    // İade edilmiş aboneliğe bağlı entitlement (RevenueCat önbelleği gecikirse) plan vermez
+    if (ent.product_identifier && subscriber?.subscriptions?.[ent.product_identifier]?.refunded_at) continue;
 
+    // Eşleme sırası: önce ürün kimliği (dietco_plus_monthly → plus), sonra entitlement adı.
+    // Böylece yanlışlıkla "pro" entitlement'ına bağlanmış Plus ürünü de 'plus' çıkar.
+    // Aynı anda iki ücretli entitlement aktifse en yüksek plan seçilir: aynı abonelik
+    // grubunda Pro → Plus geçişini Apple dönem sonuna erteler, o güne kadar Pro hakkı sürer.
     const t = tierFromProductId(ent.product_identifier) || tierFromEntitlementId(entId);
     if (!t) continue;
     if (TIER_RANK[t] > TIER_RANK[tier] || (t === tier && exp && (!expiresAt || exp > Date.parse(expiresAt)))) {
@@ -268,6 +274,14 @@ function effectiveTier(userRow, now = Date.now()) {
   if (!userRow) return 'free';
   const raw = String(userRow.subscription_tier || '').toLowerCase();
   let tier = raw === 'pro' || raw === 'plus' ? raw : 'free';
+
+  // Sorgu subscription_source'u seçmediyse doğrulanmış ücretli plan sessizce 'free' görünür
+  // (GET /api/dashboard hatası: profil rozeti her sekme değişiminde ÜCRETSİZ'e düşüyordu).
+  if (tier !== 'free' && !('subscription_source' in userRow)) {
+    const msg = 'effectiveTier: users satırında subscription_source kolonu yok (SELECT listesine ekleyin).';
+    if (process.env.NODE_ENV !== 'production' && !process.env.RENDER) throw new Error(msg);
+    console.error(`🚨 ${msg}`);
+  }
 
   if (tier !== 'free' && !VERIFIED_SOURCES.has(String(userRow.subscription_source || '').toLowerCase())) {
     tier = 'free';

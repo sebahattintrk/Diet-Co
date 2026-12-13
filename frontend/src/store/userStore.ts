@@ -24,8 +24,26 @@ export const resolveSubscriptionTier = (user?: any): SubscriptionTier => {
   if (raw === 'pro') return 'pro';
   if (raw === 'plus') return 'plus';
   if (raw === 'free') return 'free';
-  if (user.is_premium || user.isPro) return 'pro';
+  // Tier alanı yoksa is_premium tek başına Pro DEĞİLDİR (Plus kullanıcı PRO rozeti görüyordu)
+  if (user.isPro) return 'pro';
+  if (user.is_premium) return 'plus';
   return 'free';
+};
+
+// Abonelik alanlarının TEK yazarı abonelik senkronizasyonudur (subscriptionSync.reconcileSubscription →
+// POST /api/subscription/sync). Dashboard, ölçüm, AI Koç vb. yanıtlar bu alanlara dokunamaz;
+// aksi halde Profil'e her dönüşte gelen yanıt satın alınan planı ezip rozeti ÜCRETSİZ yapıyordu.
+export const SUBSCRIPTION_FIELDS = [
+  'subscription_tier',
+  'is_premium',
+  'isPro',
+  'subscription_expires_at',
+  'subscription_product_id',
+] as const;
+
+export type SetUserOptions = {
+  /** true: veri abonelik senkronizasyonundan geliyor, plan alanları da yazılır */
+  subscription?: boolean;
 };
 
 export const calculateWaterTargetMl = (user?: any): number => {
@@ -93,7 +111,7 @@ interface UserState {
   hydrated: boolean;
   hydrate: () => Promise<void>;
   loadAuth: () => Promise<void>;
-  setUser: (user: User) => Promise<void>;
+  setUser: (user: User, opts?: SetUserOptions) => Promise<void>;
   mergeUser: (partial: Partial<User>) => Promise<void>;
   setAuth: (token: string, user: User) => Promise<void>;
   setPremium: (active?: boolean, tier?: SubscriptionTier) => Promise<void>;
@@ -153,14 +171,16 @@ export const useUserStore = create<UserState>((set, get) => ({
     set({ pendingTier: tier && tier !== 'free' ? { tier, until: Date.now() + 3 * 60 * 1000 } : null });
   },
 
-  setUser: async (user) => {
+  setUser: async (user, opts) => {
     const current = get().user;
     const merged: any = { ...(current || {}), ...(user || {}) };
-    // Satın alma doğrulanırken gelen eski sunucu yanıtı (refreshMe, dashboard) planı geri düşürmesin
-    const pending = get().pendingTier;
-    if (pending && pending.until > Date.now()) {
-      const rank = { free: 0, plus: 1, pro: 2 } as const;
-      if (rank[pending.tier] > rank[resolveSubscriptionTier(merged)]) merged.subscription_tier = pending.tier;
+    const sameUser = current && (!user?.id || Number(user.id) === Number(current.id));
+    if (sameUser && !opts?.subscription) {
+      // Abonelik dışı yanıt: mevcut planı koru (tek kaynak: abonelik senkronizasyonu)
+      for (const f of SUBSCRIPTION_FIELDS) {
+        if (f in current) merged[f] = (current as any)[f];
+        else delete merged[f];
+      }
     }
     const normalized = normalizeUser(merged);
     await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(normalized));
@@ -193,14 +213,20 @@ export const useUserStore = create<UserState>((set, get) => ({
     const current = get().user;
     if (!current) return;
     const resolvedTier: SubscriptionTier = !active ? 'free' : tier || resolveSubscriptionTier(current);
-    await get().setUser({ ...current, subscription_tier: resolvedTier });
+    await get().setUser(
+      { ...current, subscription_tier: resolvedTier, is_premium: undefined, isPro: undefined },
+      { subscription: true }
+    );
     notifyWatchRefresh();
   },
 
   setSubscriptionTier: async (tier) => {
     const current = get().user;
     if (!current) return;
-    await get().setUser({ ...current, subscription_tier: tier });
+    await get().setUser(
+      { ...current, subscription_tier: tier, is_premium: undefined, isPro: undefined },
+      { subscription: true }
+    );
     notifyWatchRefresh();
   },
 

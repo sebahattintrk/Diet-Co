@@ -18,6 +18,7 @@ router.get('/', async (req, res) => {
               birth_date,
               COALESCE(EXTRACT(YEAR FROM AGE(CURRENT_DATE, birth_date))::INT, age, 25) AS age,
               gender, occupation, is_premium, subscription_tier, subscription_expires_at, premium_expires_at,
+              subscription_source, -- effectiveTier bu kolon olmadan her ücretli planı 'free' sayar
               is_admin, ai_consent_at, auth_provider,
               health_conditions, allergies, disliked_foods,
               waist_cm, arm_cm, shoulder_cm, right_leg_cm, left_leg_cm, chest_cm, hip_cm, workout_days_per_week
@@ -36,6 +37,7 @@ router.get('/', async (req, res) => {
       is_admin: Boolean(raw.is_admin),
     };
     delete user.premium_expires_at;
+    delete user.subscription_source;
 
     const [mealsSum, water] = await Promise.all([
       db.query(

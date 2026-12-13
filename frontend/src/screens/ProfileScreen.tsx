@@ -499,7 +499,9 @@ export const ProfileScreen = () => {
     }
   };
 
-  const userTier = resolveSubscriptionTier(activeUser);
+  // Plan rozeti yalnızca global store'dan okunur (tek kaynak: abonelik senkronizasyonu);
+  // dashboard'dan gelen dbUser plan bilgisi taşımaz.
+  const userTier = resolveSubscriptionTier(user || dbUser);
 
   const handleRestore = async () => {
     setRestoring(true);

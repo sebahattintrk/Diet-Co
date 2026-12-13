@@ -45,11 +45,14 @@ async function applyResult(sync: SyncResult, storeTier: Tier | null): Promise<Re
   const store = useUserStore.getState();
   const serverTier: Tier = sync.tier || 'free';
   const shownTier: Tier = storeTier && RANK[storeTier] > RANK[serverTier] ? storeTier : serverTier;
-  // Sunucu yetişene kadar diğer yanıtların planı geri düşürmesini engelle
   store.setPendingTier(shownTier !== serverTier ? shownTier : null);
 
+  // Abonelik alanlarını yazan TEK yer (bkz. userStore.SUBSCRIPTION_FIELDS)
   if (sync.user) {
-    await store.setUser({ ...sync.user, subscription_tier: shownTier });
+    await store.setUser(
+      { ...sync.user, subscription_tier: shownTier, is_premium: undefined, isPro: undefined },
+      { subscription: true }
+    );
   } else if (store.user && (sync.verified || (storeTier && storeTier !== 'free'))) {
     await store.setSubscriptionTier(shownTier);
   }
@@ -104,6 +107,15 @@ async function syncWithSelfHeal(storeTier: Tier | null): Promise<SyncResult> {
 }
 
 /**
+ * Mağazanın SON raporu esas alınır (yalnızca yukarı giden "en yüksek plan" değil): daha önce görülen
+ * bir Pro, ardından gelen Plus raporunu ezmez. null = bilinmiyor (mevcut bekleyen plan korunur).
+ */
+function noteStoreReport(tier: Tier | null | undefined) {
+  if (tier === null || tier === undefined) return;
+  pendingStoreTier = tier === 'free' ? null : tier;
+}
+
+/**
  * Sunucuyla abonelik durumunu uzlaştırır ve global store'a yazar.
  * storeTier: mağazanın (CustomerInfo / satın alma sonucu) bildirdiği plan, biliniyorsa.
  * checkStore: storeTier verilmediyse cihazdaki mağazaya (RevenueCat SDK) sorulur
@@ -113,12 +125,12 @@ export function reconcileSubscription(
   opts: { storeTier?: Tier | null; checkStore?: boolean } = {}
 ): Promise<ReconcileResult> {
   let storeTier = opts.storeTier ?? null;
-  if (storeTier && RANK[storeTier] > RANK[pendingStoreTier || 'free']) pendingStoreTier = storeTier;
+  noteStoreReport(storeTier);
 
   const run = async () => {
     if (!storeTier && opts.checkStore) {
       storeTier = await getStoreTier();
-      if (storeTier && RANK[storeTier] > RANK[pendingStoreTier || 'free']) pendingStoreTier = storeTier;
+      noteStoreReport(storeTier);
     }
     const effectiveStoreTier = pendingStoreTier && RANK[pendingStoreTier] > 0 ? pendingStoreTier : storeTier;
     const sync = await syncWithSelfHeal(effectiveStoreTier);

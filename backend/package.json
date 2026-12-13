@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
+    "test": "node --test \"test/**/*.test.js\"",
     "db:migrate": "node scripts/db-migrate.js",
     "db:reset": "node scripts/db-reset.js",
     "subscriptions:reconcile": "node scripts/reconcile-subscriptions.js"
