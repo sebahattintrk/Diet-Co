@@ -12,7 +12,8 @@
 
 function buildDailyNotifications({ user, last7, todayLog, plan, eaten, streak }) {
   const items = [];
-  const name = user.name || '';
+  // Bildirimlerde yalnızca ad kullanılır ("Ali Yılmaz" → "Ali")
+  const name = String(user.name || '').trim().split(/\s+/)[0] || '';
 
   // -------- 09:00 — morning kick-off (always) --------
   items.push({
