@@ -2,7 +2,7 @@
   "expo": {
     "name": "DietCo",
     "slug": "diet-co",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "orientation": "portrait",
     "icon": "./assets/Diet-Co-icon.png",
     "scheme": "dietco",
@@ -16,7 +16,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.dietco.app",
-      "buildNumber": "32",
+      "buildNumber": "33",
       "deploymentTarget": "18.0",
       "icon": "./assets/Diet-Co-icon.png",
       "entitlements": {
