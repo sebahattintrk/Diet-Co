@@ -10,6 +10,7 @@ const { publicUser } = require('../middleware/auth');
 const { buildSafetyProfile, findMealViolations } = require('../services/healthFilter');
 const { computePlanAdjustment } = require('../services/planAdjustment');
 const { buildWeeklyReport } = require('../services/weeklyReport');
+const { loadDailySeries, toLegacyRows } = require('../services/dailySeries');
 const { suggestSwap } = require('../services/mealSwap');
 const { recommendEatingOut } = require('../services/eatingOut');
 const { buildPlanRationale } = require('../services/planRationale');
@@ -68,15 +69,11 @@ async function loadUser(userId) {
   return r.rows[0] || null;
 }
 
-async function loadLast7(userId) {
-  const r = await db.query(
-    `SELECT log_date, weight_kg, waist_cm, water_ml, calories_eaten, protein_eaten, compliance
-       FROM daily_logs
-      WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '6 days'
-      ORDER BY log_date ASC`,
-    [userId]
-  );
-  return r.rows;
+// Son 7 günün VERİ OLAN günleri. Yenen kalori/protein food_logs'tan, uyum gerçek alım/hedeften
+// hesaplanır (daily_logs.calories_eaten/compliance pratikte hiç dolmuyordu → rapor "veri yok" diyordu).
+async function loadLast7(user) {
+  const series = await loadDailySeries(db, user.id, 7);
+  return toLegacyRows(series, user);
 }
 
 function paidGuard(user, res) {
@@ -129,7 +126,7 @@ router.get('/plan-adjustment/:userId', async (req, res, next) => {
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
-    const last7 = await loadLast7(userId);
+    const last7 = await loadLast7(user);
     res.json(computePlanAdjustment(user, last7));
   } catch (err) { next(err); }
 });
@@ -347,7 +344,7 @@ router.get('/plan-rationale/:userId', async (req, res, next) => {
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!paidGuard(user, res)) return;
-    res.json(buildPlanRationale(user));
+    res.json(buildPlanRationale(user, resolveLang(req)));
   } catch (err) { next(err); }
 });
 
@@ -446,7 +443,7 @@ router.get('/weekly-report/:userId', async (req, res, next) => {
     if (!userId) return res.status(400).json({ error: 'invalid_user_id' });
     const user = await loadUser(userId);
     if (!proOnlyGuard(user, res)) return;
-    const last7 = await loadLast7(userId);
+    const last7 = await loadLast7(user);
     const report = await buildWeeklyReport(user, last7, {
       allowAi: Boolean(user.ai_consent_at),
       language: resolveLang(req),
