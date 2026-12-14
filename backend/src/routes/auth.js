@@ -26,6 +26,7 @@ const {
 const { effectiveTier, isRevenueCatConfigured } = require('../services/subscription');
 const { handleSync } = require('./subscription');
 const { getActiveDateString } = require('../utils/time');
+const { computeTargets, recalculateUserTargets, TARGET_INPUT_FIELDS } = require('../services/bodyMetrics');
 const codes = require('../services/emailCodes');
 const { sendCodeEmail } = require('../services/mailer');
 
@@ -233,28 +234,20 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
 
   const weight = num(weight_kg);
   const height = num(height_cm);
-  const isFemale = String(gender || '').toLowerCase() === 'female';
-
-  let bmr = 10 * weight + 6.25 * height - 5 * finalAge;
-  bmr += isFemale ? -161 : 5;
-
   const days = parseInt(workout_days_per_week, 10) || 0;
-  let multiplier = 1.2;
-  if (days >= 1 && days <= 2) multiplier = 1.375;
-  else if (days >= 3 && days <= 4) multiplier = 1.55;
-  else if (days >= 5) multiplier = 1.725;
-  if (work_activity_level === 'heavy') multiplier = Math.max(multiplier, 1.725);
-  else if (work_activity_level === 'moderate') multiplier = Math.max(multiplier, 1.55);
-  else if (work_activity_level === 'light') multiplier = Math.max(multiplier, 1.375);
 
-  const tdee = Math.round(bmr * multiplier);
-  let calories = tdee;
-  if (goal === 'weight_gain' || goal === 'muscle_gain') calories = tdee + 400;
-  else if (goal === 'weight_loss' || goal === 'fat_loss') calories = Math.max(isFemale ? 1200 : 1500, tdee - 450);
-
-  const protein = Math.round(weight * 1.8);
-  const fats = Math.round((calories * 0.25) / 9);
-  const carbs = Math.max(0, Math.round((calories - protein * 4 - fats * 9) / 4));
+  // Hedefler boy, kilo, yaş, cinsiyet, aktivite VE vücut ölçülerinden (bel/kalça → yağ oranı) hesaplanır
+  const targets = computeTargets({
+    gender,
+    age: finalAge,
+    height_cm: height,
+    weight_kg: weight,
+    waist_cm,
+    hip_cm,
+    goal: goal || 'fat_loss',
+    workout_days_per_week: days,
+    work_activity_level,
+  }) || {};
 
   const insert = await db.query(
     `INSERT INTO users (
@@ -307,12 +300,12 @@ async function createProfileAndInitialPlan(data, { passwordHash = null, provider
       toList(allergies).slice(0, 30),
       toList(disliked_foods).slice(0, 50),
       num(budget),
-      Math.round(bmr),
-      tdee,
-      calories,
-      protein,
-      carbs,
-      fats,
+      targets.bmr ?? null,
+      targets.tdee ?? null,
+      targets.calorie_target ?? null,
+      targets.protein_target ?? null,
+      targets.carbs_target ?? null,
+      targets.fats_target ?? null,
       Boolean(emailVerified),
     ]
   );
@@ -1060,6 +1053,10 @@ router.put('/measurements', requireAuth, bindUserScope, async (req, res) => {
       `UPDATE users SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length} RETURNING *`,
       values
     );
+    // Kilo / boy / bel / kalça / antrenman günü değiştiyse kalori ve makro hedefleri yeni ölçülerle yeniden hesaplanır
+    if (r.rows[0] && TARGET_INPUT_FIELDS.some((f) => b[f] !== undefined)) {
+      r.rows[0] = await recalculateUserTargets(db, r.rows[0]);
+    }
     if (b.weight_kg !== undefined || b.waist_cm !== undefined) {
       await db.query(
         `INSERT INTO daily_logs (user_id, log_date, weight_kg, waist_cm)

@@ -73,6 +73,9 @@ const PROGRESS_TR = {
     colMetric: 'METRİK',
     colTarget: 'HEDEF',
     colConsumed: 'ALINAN',
+    colAverage: 'ORT.',
+    periodAvgNote: 'Son {{days}} gün · {{logged}} kayıtlı günün ortalaması',
+    periodNoData: 'Bu dönemde öğün kaydı yok.',
     colStatus: 'DURUM',
     rowCalories: '🔥 Kalori',
     rowProtein: '🥩 Protein',
@@ -129,6 +132,9 @@ const PROGRESS_EN = {
     colMetric: 'METRIC',
     colTarget: 'TARGET',
     colConsumed: 'CONSUMED',
+    colAverage: 'AVG.',
+    periodAvgNote: 'Last {{days}} days · average of {{logged}} logged days',
+    periodNoData: 'No meals logged in this period.',
     colStatus: 'STATUS',
     rowCalories: '🔥 Calories',
     rowProtein: '🥩 Protein',
@@ -146,6 +152,30 @@ try {
   i18n.addResourceBundle('tr', 'translation', PROGRESS_TR, true, true);
   i18n.addResourceBundle('en', 'translation', PROGRESS_EN, true, true);
 } catch (_) {}
+
+interface ReportSection {
+  kind: 'summary' | 'consistency' | 'body' | 'recommendation' | 'reminder';
+  title: string;
+  body: string;
+}
+
+interface ReportMetrics {
+  days: number;
+  logged_days: number;
+  avg_calories: number | null;
+  avg_protein: number | null;
+  avg_carbs: number | null;
+  avg_fats: number | null;
+}
+
+interface AiReportResponse {
+  report: string;
+  sections?: ReportSection[];
+  metrics?: ReportMetrics;
+  notice?: string | null;
+  source?: 'gemini' | 'rule_engine';
+  period?: 'daily' | 'weekly' | 'monthly';
+}
 
 interface ProgressData {
   targets: {
@@ -479,20 +509,15 @@ export function ProgressScreen() {
 
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [reportLoading, setReportLoading] = useState(false);
-  const [aiReport, setAiReport] = useState<string | null>(null);
+  const [aiReport, setAiReport] = useState<AiReportResponse | null>(null);
 
   const fetchProgress = useCallback(
     async (silent = false) => {
       try {
-        const res = await api
-          .get<ProgressData>(`/api/progress/${userId}?lang=${currentLang}`, {
-            headers: { 'Accept-Language': currentLang },
-          })
-          .catch(() =>
-            api.get<ProgressData>(`/progress/${userId}?lang=${currentLang}`, {
-              headers: { 'Accept-Language': currentLang },
-            })
-          );
+        // Not: eski "/progress" yedeği kaldırıldı — o yol yok (404) ve asıl hatayı gizliyordu.
+        const res = await api.get<ProgressData>(`/api/progress/${userId}?lang=${currentLang}`, {
+          headers: { 'Accept-Language': currentLang },
+        });
         setData(res.data);
       } catch (err) {
         console.error('Progress fetch error:', err);
@@ -572,25 +597,20 @@ export function ProgressScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
     try {
-      const res = await api
-        .post<{ report: string }>(
-          `/api/progress/${userId}/ai-report`,
-          { period, language: currentLang },
-          { headers: { 'Accept-Language': currentLang } }
-        )
-        .catch(() =>
-          api.post<{ report: string }>(
-            `/progress/${userId}/ai-report`,
-            { period, language: currentLang },
-            { headers: { 'Accept-Language': currentLang } }
-          )
-        );
-      setAiReport(res.data.report);
+      const res = await api.post<AiReportResponse>(
+        `/api/progress/${userId}/ai-report`,
+        { period, language: currentLang },
+        { headers: { 'Accept-Language': currentLang } }
+      );
+      setAiReport({ ...res.data, period });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
       Alert.alert(
         t('progress.reportErrorTitle'),
-        t('progress.reportErrorDesc', { error: err?.message || t('progress.unknownError') })
+        t('progress.reportErrorDesc', {
+          // Sunucunun açıklayıcı mesajını göster (axios'un "Request failed with status code 500" yerine)
+          error: err?.response?.data?.error || err?.message || t('progress.unknownError'),
+        })
       );
     } finally {
       setReportLoading(false);
@@ -630,6 +650,25 @@ export function ProgressScreen() {
   const calProgress = Math.min(100, Math.round((currentEatenCal / (targetCal || 1)) * 100));
   const proteinDiff = Math.round(Number(targets.protein_target) - Number(totals.total_protein));
   const calDiff = Math.round(targetCal - currentEatenCal);
+
+  // Rapor tablosu: günlükte bugün, haftalık/aylıkta dönem ortalaması (önceden hep bugünü gösteriyordu)
+  const reportMetrics = aiReport?.period && aiReport.period !== 'daily' ? aiReport.metrics : undefined;
+  const tbl = reportMetrics
+    ? {
+        cal: Math.round(Number(reportMetrics.avg_calories) || 0),
+        protein: Number(reportMetrics.avg_protein) || 0,
+        carbs: Number(reportMetrics.avg_carbs) || 0,
+        fats: Number(reportMetrics.avg_fats) || 0,
+      }
+    : {
+        cal: currentEatenCal,
+        protein: Number(totals.total_protein) || 0,
+        carbs: Number(totals.total_carbs) || 0,
+        fats: Number(totals.total_fats) || 0,
+      };
+  const tblCalExceeded = tbl.cal > targetCal;
+  const tblCalDiff = Math.round(targetCal - tbl.cal);
+  const tblProteinDiff = Math.round(Number(targets.protein_target) - tbl.protein);
 
   const heroGradient = isCalExceeded ? GRAD_HERO_DANGER : GRAD_HERO;
   const heroBase = isCalExceeded ? '#B91C1C' : '#047857';
@@ -947,13 +986,22 @@ export function ProgressScreen() {
 
               {aiReport && !reportLoading && (
                 <View style={{ marginTop: 12 }}>
+                  {reportMetrics ? (
+                    <Text style={styles.reportLoadingText}>
+                      {reportMetrics.logged_days
+                        ? t('progress.periodAvgNote', { days: reportMetrics.days, logged: reportMetrics.logged_days })
+                        : t('progress.periodNoData')}
+                    </Text>
+                  ) : null}
                   <View style={styles.tableCard}>
                     <View style={styles.tableHeaderRow}>
                       <Text style={[styles.tableHeadCell, { flex: 1.2 }]}>
                         {t('progress.colMetric')}
                       </Text>
                       <Text style={styles.tableHeadCell}>{t('progress.colTarget')}</Text>
-                      <Text style={styles.tableHeadCell}>{t('progress.colConsumed')}</Text>
+                      <Text style={styles.tableHeadCell}>
+                        {reportMetrics ? t('progress.colAverage') : t('progress.colConsumed')}
+                      </Text>
                       <Text style={[styles.tableHeadCell, { textAlign: 'right' }]}>
                         {t('progress.colStatus')}
                       </Text>
@@ -964,25 +1012,25 @@ export function ProgressScreen() {
                         {t('progress.rowCalories')}
                       </Text>
                       <Text style={styles.tableBodyVal}>{targetCal}</Text>
-                      <Text style={styles.tableBodyVal}>{currentEatenCal}</Text>
+                      <Text style={styles.tableBodyVal}>{tbl.cal}</Text>
                       <View style={{ flex: 1, alignItems: 'flex-end' }}>
                         <View
                           style={[
                             styles.statusPill,
-                            isCalExceeded ? styles.pillRed : styles.pillGreen,
+                            tblCalExceeded ? styles.pillRed : styles.pillGreen,
                           ]}
                         >
                           <Text
                             style={[
                               styles.statusPillText,
-                              isCalExceeded ? styles.pillTextRed : styles.pillTextGreen,
+                              tblCalExceeded ? styles.pillTextRed : styles.pillTextGreen,
                             ]}
                           >
-                            {isCalExceeded
-                              ? `+${exceededAmount}`
-                              : calDiff === 0
+                            {tblCalExceeded
+                              ? `+${-tblCalDiff}`
+                              : tblCalDiff === 0
                               ? t('progress.statusBorderline')
-                              : t('progress.statusRemaining', { amount: calDiff })}
+                              : t('progress.statusRemaining', { amount: tblCalDiff })}
                           </Text>
                         </View>
                       </View>
@@ -994,22 +1042,22 @@ export function ProgressScreen() {
                       </Text>
                       <Text style={styles.tableBodyVal}>{targets.protein_target}g</Text>
                       <Text style={styles.tableBodyVal}>
-                        {Math.round(Number(totals.total_protein))}g
+                        {Math.round(tbl.protein)}g
                       </Text>
                       <View style={{ flex: 1, alignItems: 'flex-end' }}>
                         <View
                           style={[
                             styles.statusPill,
-                            proteinDiff > 10 ? styles.pillAmber : styles.pillGreen,
+                            tblProteinDiff > 10 ? styles.pillAmber : styles.pillGreen,
                           ]}
                         >
                           <Text
                             style={[
                               styles.statusPillText,
-                              proteinDiff > 10 ? styles.pillTextAmber : styles.pillTextGreen,
+                              tblProteinDiff > 10 ? styles.pillTextAmber : styles.pillTextGreen,
                             ]}
                           >
-                            {proteinDiff > 0 ? `-${proteinDiff}g` : t('progress.statusOnTarget')}
+                            {tblProteinDiff > 0 ? `-${tblProteinDiff}g` : t('progress.statusOnTarget')}
                           </Text>
                         </View>
                       </View>
@@ -1021,14 +1069,14 @@ export function ProgressScreen() {
                       </Text>
                       <Text style={styles.tableBodyVal}>{targets.carbs_target}g</Text>
                       <Text style={styles.tableBodyVal}>
-                        {Math.round(Number(totals.total_carbs))}g
+                        {Math.round(tbl.carbs)}g
                       </Text>
                       <View style={{ flex: 1, alignItems: 'flex-end' }}>
                         <View style={[styles.statusPill, styles.pillSlate]}>
                           <Text style={[styles.statusPillText, styles.pillTextSlate]}>
                             {currentLang === 'en'
-                              ? `${Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}%`
-                              : `%${Math.round((totals.total_carbs / (targets.carbs_target || 1)) * 100)}`}
+                              ? `${Math.round((tbl.carbs / (targets.carbs_target || 1)) * 100)}%`
+                              : `%${Math.round((tbl.carbs / (targets.carbs_target || 1)) * 100)}`}
                           </Text>
                         </View>
                       </View>
@@ -1040,13 +1088,13 @@ export function ProgressScreen() {
                       </Text>
                       <Text style={styles.tableBodyVal}>{targets.fats_target}g</Text>
                       <Text style={styles.tableBodyVal}>
-                        {Math.round(Number(totals.total_fats))}g
+                        {Math.round(tbl.fats)}g
                       </Text>
                       <View style={{ flex: 1, alignItems: 'flex-end' }}>
                         <View
                           style={[
                             styles.statusPill,
-                            totals.total_fats > targets.fats_target
+                            tbl.fats > targets.fats_target
                               ? styles.pillRed
                               : styles.pillSlate,
                           ]}
@@ -1054,12 +1102,12 @@ export function ProgressScreen() {
                           <Text
                             style={[
                               styles.statusPillText,
-                              totals.total_fats > targets.fats_target
+                              tbl.fats > targets.fats_target
                                 ? styles.pillTextRed
                                 : styles.pillTextSlate,
                             ]}
                           >
-                            {totals.total_fats > targets.fats_target
+                            {tbl.fats > targets.fats_target
                               ? t('progress.statusHigh')
                               : t('progress.statusBalanced')}
                           </Text>
@@ -1068,7 +1116,10 @@ export function ProgressScreen() {
                     </View>
                   </View>
 
-                  <ReportCardsViewer report={aiReport} />
+                  {aiReport.notice ? (
+                    <Text style={styles.reportLoadingText}>{aiReport.notice}</Text>
+                  ) : null}
+                  <ReportCardsViewer report={aiReport.report} sections={aiReport.sections} />
                 </View>
               )}
             </Surface>
@@ -1079,17 +1130,25 @@ export function ProgressScreen() {
   );
 }
 
-function ReportCardsViewer({ report }: { report: string }) {
+function parseReportText(report: string): Array<{ kind?: string; title: string; body: string }> {
   const cleanReport = report.replace(/^Selam.*?değerlendirmemiz:\s*/i, '').trim();
-  const rawSections = cleanReport.split(/\n(?=\s*[\*\-]\s*\*\*)/g);
+  return cleanReport.split(/\n(?=\s*[\*\-]\s*\*\*)/g).map((sec) => {
+    const titleMatch = sec.match(/[\*\-]\s*\*\*(.*?)\*\*:?/);
+    const title = titleMatch ? titleMatch[1].replace(/:$/, '').trim() : '';
+    let body = sec.replace(/[\*\-]\s*\*\*.*?\*\*:?/, '').trim();
+    body = body.replace(/\*\*/g, '').replace(/^\s*[\*\-]\s*/gm, '• ');
+    return { title, body: body || sec };
+  });
+}
+
+function ReportCardsViewer({ report, sections }: { report: string; sections?: ReportSection[] }) {
+  // Sunucu yapılandırılmış bölümler gönderiyorsa onları kullan; yoksa (eski sunucu) metni böl
+  const cards: Array<{ kind?: string; title: string; body: string }> =
+    sections && sections.length ? sections : parseReportText(report || '');
 
   return (
     <View style={{ gap: 10, marginTop: 12 }}>
-      {rawSections.map((sec, idx) => {
-        const titleMatch = sec.match(/[\*\-]\s*\*\*(.*?)\*\*:?/);
-        const title = titleMatch ? titleMatch[1].replace(/:$/, '').trim() : '';
-        let body = sec.replace(/[\*\-]\s*\*\*.*?\*\*:?/, '').trim();
-        body = body.replace(/\*\*/g, '').replace(/^\s*[\*\-]\s*/gm, '• ');
+      {cards.map(({ kind, title, body }, idx) => {
 
         let iconName: IconName = 'bulb-outline';
         let cardBg = '#FFFFFF';
@@ -1097,10 +1156,14 @@ function ReportCardsViewer({ report }: { report: string }) {
         let badgeColor = C.emerald;
 
         const lowerTitle = title.toLowerCase();
-        if (lowerTitle.includes('özet') || lowerTitle.includes('summary')) {
+        if (kind === 'body' || lowerTitle.includes('vücut') || lowerTitle.includes('body')) {
+          iconName = 'body-outline';
+          badgeColor = '#0E7490';
+        } else if (kind === 'summary' || lowerTitle.includes('özet') || lowerTitle.includes('summary')) {
           iconName = 'analytics-outline';
           badgeColor = C.sky;
         } else if (
+          kind === 'consistency' ||
           lowerTitle.includes('ihtiyaç') ||
           lowerTitle.includes('kalan') ||
           lowerTitle.includes('need') ||
@@ -1109,6 +1172,7 @@ function ReportCardsViewer({ report }: { report: string }) {
           iconName = 'alert-circle-outline';
           badgeColor = '#D97706';
         } else if (
+          kind === 'recommendation' ||
           lowerTitle.includes('öğün') ||
           lowerTitle.includes('tavsiye') ||
           lowerTitle.includes('meal') ||
@@ -1119,6 +1183,7 @@ function ReportCardsViewer({ report }: { report: string }) {
           borderColor = '#A7F3D0';
           badgeColor = C.emerald;
         } else if (
+          kind === 'reminder' ||
           lowerTitle.includes('hatırlatma') ||
           lowerTitle.includes('kapanış') ||
           lowerTitle.includes('reminder') ||
@@ -1138,7 +1203,7 @@ function ReportCardsViewer({ report }: { report: string }) {
                 </Text>
               </View>
             ) : null}
-            <Text style={styles.aiCardBody}>{body || sec}</Text>
+            <Text style={styles.aiCardBody}>{body}</Text>
           </View>
         );
       })}

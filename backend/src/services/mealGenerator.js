@@ -6,6 +6,7 @@
 
 const { buildSafetyProfile, buildSafetyPromptBlock, findMealViolations } = require('./healthFilter');
 const { generate, isGeminiConfigured } = require('./gemini');
+const { bodyProfileText } = require('./bodyMetrics');
 
 const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const SLOT_SHARE = { breakfast: 0.25, lunch: 0.32, dinner: 0.33, snack: 0.1 };
@@ -229,6 +230,8 @@ function buildPrompt(user, excludeNames, feedback, language, profile) {
   const goal = (isEn ? GOAL_EN : GOAL_TR)[user.goal] || user.goal || (isEn ? 'healthy eating' : 'sağlıklı beslenme');
   const budget = user.budget ? (isEn ? `${user.budget} TRY monthly` : `${user.budget} TL aylık`) : isEn ? 'not specified' : 'belirtilmemiş';
   const safety = buildSafetyPromptBlock(profile, language);
+  // Ölçülerden hesaplanan vücut profili (BMI, tahmini yağ oranı, bel/boy, bölgesel yağlanma)
+  const body = bodyProfileText(user, isEn ? 'en' : 'tr');
   const exclude = excludeNames.length
     ? (isEn ? 'RECENTLY SUGGESTED (DO NOT REPEAT):\n' : 'SON ZAMANLARDA ÖNERİLEN (TEKRAR ETME):\n') + excludeNames.map((n) => `- ${n}`).join('\n')
     : '';
@@ -246,10 +249,11 @@ function buildPrompt(user, excludeNames, feedback, language, profile) {
       `- Daily calories: ~${user.calorie_target || 2200} kcal`,
       `- Protein: ~${user.protein_target || 120} g | Carbs: ~${user.carbs_target || 250} g | Fats: ~${user.fats_target || 65} g`,
       `- Goal: ${goal}`,
+      body ? `- Body: ${body}` : '',
       `- Budget: ${budget}`,
       feedback ? `NOTE: ${feedback}` : '',
       '',
-      'RULES: exactly one meal per slot; 4–8 realistic ingredients with amounts; 1-sentence rationale; macros consistent with calories.',
+      'RULES: exactly one meal per slot; 4–8 realistic ingredients with amounts; 1-sentence rationale that refers to the user\'s body profile/goal; macros consistent with calories.',
     ].join('\n');
   }
   return [
@@ -264,10 +268,11 @@ function buildPrompt(user, excludeNames, feedback, language, profile) {
     `- Günlük kalori: ~${user.calorie_target || 2200} kcal`,
     `- Protein: ~${user.protein_target || 120} g | Karbonhidrat: ~${user.carbs_target || 250} g | Yağ: ~${user.fats_target || 65} g`,
     `- Hedef: ${goal}`,
+    body ? `- Vücut: ${body}` : '',
     `- Bütçe: ${budget}`,
     feedback ? `NOT: ${feedback}` : '',
     '',
-    'KURALLAR: Her slot için tam bir öğün; miktarlı 4–8 gerçekçi malzeme; 1 cümlelik gerekçe; makrolar kaloriyle tutarlı olsun.',
+    'KURALLAR: Her slot için tam bir öğün; miktarlı 4–8 gerçekçi malzeme; kullanıcının vücut profiline/hedefine değinen 1 cümlelik gerekçe; makrolar kaloriyle tutarlı olsun.',
   ].join('\n');
 }
 

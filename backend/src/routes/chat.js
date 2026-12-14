@@ -17,6 +17,7 @@ const { publicUser } = require('../middleware/auth');
 const { buildSafetyProfile, buildSafetyPromptBlock } = require('../services/healthFilter');
 const { generate, isGeminiConfigured } = require('../services/gemini');
 const { ACTIVE_DATE_SQL, getActiveDateString } = require('../utils/time');
+const { recalculateUserTargets, bodyProfileText } = require('../services/bodyMetrics');
 
 const router = express.Router();
 
@@ -118,7 +119,8 @@ async function checkAndApplyWeightUpdate(userMessage, userObj) {
      ON CONFLICT (user_id, log_date) DO UPDATE SET weight_kg = EXCLUDED.weight_kg, updated_at = NOW()`,
     [userObj.id, newWeight]
   );
-  return updateRes.rows[0] || null;
+  // Yeni kiloyla kalori/makro hedefleri yeniden hesaplanır (önceden eski kilonun hedefleri kalıyordu)
+  return updateRes.rows[0] ? recalculateUserTargets(db, updateRes.rows[0]) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +233,9 @@ function buildSystemInstruction({ u, lang, weightUpdated, today, safetyBlock }) 
     u.weight_kg ? `Weight: ${u.weight_kg} kg` : null,
     u.height_cm ? `Height: ${u.height_cm} cm` : null,
     u.goal ? `Goal: ${u.goal}` : null,
+    bodyProfileText(u, lang) || null,
     u.calorie_target ? `Daily calorie target: ${u.calorie_target} kcal` : null,
+    u.carbs_target && u.fats_target ? `Carbs/fat targets: ${u.carbs_target} g / ${u.fats_target} g` : null,
     u.protein_target ? `Daily protein target: ${u.protein_target} g` : null,
     `Logged today so far: ${today.kcal} kcal, ${today.protein} g protein`,
   ]

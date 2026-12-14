@@ -3,7 +3,15 @@ const express = require('express');
 const db = require('../db');
 const { ACTIVE_DATE_SQL, APP_TIME_ZONE } = require('../utils/time');
 const { generate, isGeminiConfigured } = require('../services/gemini');
-const { toList } = require('../services/healthFilter');
+const { loadDailySeries, summarizeSeries } = require('../services/dailySeries');
+const {
+  PERIOD_DAYS,
+  REPORT_SCHEMA,
+  buildPrompt,
+  ruleBasedSections,
+  sanitizeSections,
+  sectionsToText,
+} = require('../services/progressReport');
 
 const router = express.Router();
 
@@ -44,7 +52,7 @@ router.get('/:userId', async (req, res) => {
     }
     const targets = userRes.rows[0];
 
-    const [totals, meals, weekly, monthly] = await Promise.all([
+    const [totals, meals, series30] = await Promise.all([
       db.query(
         `SELECT COALESCE(SUM(calories), 0)::int AS total_calories,
                 COALESCE(SUM(protein_g), 0)::numeric(7,1) AS total_protein,
@@ -59,30 +67,29 @@ router.get('/:userId', async (req, res) => {
           ORDER BY created_at DESC`,
         [userId]
       ),
-      db.query(
-        `SELECT log_date, COALESCE(SUM(calories), 0)::int AS calories, COALESCE(SUM(protein_g), 0)::numeric(7,1) AS protein
-           FROM food_logs WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '6 days'
-          GROUP BY log_date ORDER BY log_date ASC`,
-        [userId]
-      ),
-      db.query(
-        `SELECT COUNT(DISTINCT log_date)::int AS logged_days,
-                COALESCE(AVG(day_cals), 0)::int AS avg_daily_calories,
-                COALESCE(AVG(day_pro), 0)::numeric(7,1) AS avg_daily_protein
-           FROM (
-             SELECT log_date, SUM(calories) AS day_cals, SUM(protein_g) AS day_pro
-               FROM food_logs WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '30 days'
-              GROUP BY log_date
-           ) sub`,
-        [userId]
-      ),
+      // Tek seri: son 30 gün (bugün dahil). Haftalık = son 7 gün. Önceki aylık sorgu 31 gün kapsıyordu.
+      loadDailySeries(db, userId, 30),
     ]);
+
+    const series7 = series30.slice(-7);
+    const weekly = summarizeSeries(targets, series7, { partialLastDay: true });
+    const monthly = summarizeSeries(targets, series30, { partialLastDay: true });
 
     return res.json({
       targets,
       today: { totals: totals.rows[0], meals: meals.rows },
-      weeklyTrend: weekly.rows,
-      monthlyStats: monthly.rows[0],
+      // Eski biçim (yalnızca kayıtlı günler) korunur: iPhone + Apple Watch grafiği
+      weeklyTrend: series7
+        .filter((r) => r.calories > 0)
+        .map((r) => ({ log_date: r.log_date, calories: r.calories, protein: r.protein })),
+      monthlyStats: {
+        logged_days: monthly.logged_days,
+        avg_daily_calories: monthly.avg_calories || 0,
+        avg_daily_protein: monthly.avg_protein || 0,
+      },
+      // Yeni: hesaplanmış haftalık / aylık özet (kilo, bel, uyum, makrolar)
+      weeklySummary: weekly,
+      monthlySummary: monthly,
     });
   } catch (error) {
     console.error('Progress API Error:', error.message);
@@ -101,60 +108,64 @@ router.post('/:userId/ai-report', async (req, res) => {
     const u = uRes.rows[0];
     if (!u) return res.status(404).json({ error: lang === 'en' ? 'User not found.' : 'Kullanıcı bulunamadı.' });
 
-    if (!u.ai_consent_at) {
-      return res.status(403).json({
-        error: lang === 'en' ? 'Please allow AI processing in Profile → Privacy to generate reports.' : 'Rapor için Profil → Gizlilik bölümünden AI işleme iznini vermelisin.',
-        code: 'AI_CONSENT_REQUIRED',
-      });
-    }
-    if (!isGeminiConfigured()) {
-      return res.status(503).json({ error: lang === 'en' ? 'AI service unavailable.' : 'AI servisi şu an kullanılamıyor.', code: 'AI_UNAVAILABLE' });
-    }
-
-    let dataBlock;
+    // Sayılar her zaman sunucuda hesaplanır (gün gün seri: food_logs + kilo/bel/su)
+    const series = await loadDailySeries(db, userId, PERIOD_DAYS[period]);
+    const summary = summarizeSeries(u, series, { partialLastDay: period !== 'daily' });
+    let today = null;
     if (period === 'daily') {
-      const [t, m] = await Promise.all([
-        db.query(
-          `SELECT COALESCE(SUM(calories),0)::int AS total_calories, COALESCE(SUM(protein_g),0)::numeric(7,1) AS total_protein
-             FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL}`,
-          [userId]
-        ),
-        db.query(
-          `SELECT food_name, calories, protein_g, carbs_g, fats_g, ${LOCAL_TIME_SQL} AS time
-             FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL} ORDER BY created_at ASC`,
-          [userId]
-        ),
-      ]);
-      const totals = t.rows[0];
-      const calRemaining = Math.max(0, Number(u.calorie_target || 0) - Number(totals.total_calories));
-      const proRemaining = Math.max(0, Number(u.protein_target || 0) - Number(totals.total_protein));
-      dataBlock = `Daily target: ${u.calorie_target} kcal, ${u.protein_target} g protein
-Consumed today: ${totals.total_calories} kcal, ${totals.total_protein} g protein
-Remaining: ${calRemaining} kcal, ${proRemaining.toFixed(1)} g protein
-Meals today: ${JSON.stringify(m.rows)}`;
-    } else {
-      const days = period === 'monthly' ? 30 : 7;
-      const logs = await db.query(
-        `SELECT log_date, SUM(calories)::int AS calories, SUM(protein_g)::numeric(7,1) AS protein
-           FROM food_logs WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - ($2 || ' days')::interval
-          GROUP BY log_date ORDER BY log_date ASC`,
-        [userId, days]
+      const m = await db.query(
+        `SELECT food_name, calories, protein_g, carbs_g, fats_g, ${LOCAL_TIME_SQL} AS time
+           FROM food_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL} ORDER BY created_at ASC`,
+        [userId]
       );
-      dataBlock = `Daily target: ${u.calorie_target} kcal, ${u.protein_target} g protein
-Last ${days} days: ${JSON.stringify(logs.rows)}`;
+      const row = series[series.length - 1] || {};
+      today = {
+        calories: Number(row.calories) || 0,
+        protein: Number(row.protein) || 0,
+        carbs: Number(row.carbs) || 0,
+        fats: Number(row.fats) || 0,
+        meals: m.rows,
+      };
+    }
+    const ctx = { period, user: u, summary, today, lang };
+
+    // AI izni yoksa / AI yapılandırılmamışsa / yanıt vermezse kural tabanlı rapor (ekran hata vermez)
+    let sections = null;
+    let source = 'gemini';
+    let notice = null;
+    if (!u.ai_consent_at) {
+      notice =
+        lang === 'en'
+          ? 'Allow AI processing in Profile → Privacy for personalised AI commentary.'
+          : 'Kişiselleştirilmiş AI yorumu için Profil → Gizlilik bölümünden AI işleme iznini verebilirsin.';
+    } else if (isGeminiConfigured()) {
+      try {
+        const { json } = await generate({
+          contents: buildPrompt(ctx),
+          schema: REPORT_SCHEMA,
+          timeoutMs: 22000,
+          maxOutputTokens: 1200,
+        });
+        sections = sanitizeSections(json);
+        if (!sections.length) sections = null;
+      } catch (aiErr) {
+        console.warn('AI Report fallback:', aiErr.code || aiErr.message);
+      }
+    }
+    if (!sections) {
+      sections = ruleBasedSections(ctx);
+      source = 'rule_engine';
     }
 
-    const instruction =
-      lang === 'en'
-        ? `You are DietCo, a nutrition coach. Write the whole ${period} report in fluent ENGLISH with bold bullet headers (Summary, Remaining Need / Consistency, Recommendation, Reminder). Keep it concise. Respect any allergies/conditions: ${u.health_conditions || 'none'}; allergies: ${toList(u.allergies).join(', ') || 'none'}; disliked: ${toList(u.disliked_foods).join(', ') || 'none'}. Never diagnose.`
-        : `Sen DietCo beslenme koçusun. ${period === 'daily' ? 'Günlük' : period === 'weekly' ? 'Haftalık' : 'Aylık'} raporu tamamen akıcı TÜRKÇE, kalın madde başlıklarıyla (Özet, Kalan İhtiyaç / Tutarlılık, Öneri, Hatırlatma) ve kısa yaz. Sağlık durumu: ${u.health_conditions || 'yok'}; alerjiler: ${toList(u.allergies).join(', ') || 'yok'}; sevmediği besinler: ${toList(u.disliked_foods).join(', ') || 'yok'} — bunlara kesinlikle uy. Asla teşhis koyma.`;
-
-    const { text } = await generate({
-      contents: `${instruction}\n\nClient: ${u.name || ''} | Goal: ${u.goal || ''}\n${dataBlock}`,
-      timeoutMs: 22000,
-      maxOutputTokens: 1200,
+    return res.json({
+      period,
+      source,
+      notice,
+      sections,
+      metrics: summary,
+      // Eski uygulama sürümleri bu metni "* **Başlık**:" satırlarına bölerek gösterir
+      report: sectionsToText(sections),
     });
-    return res.json({ report: text });
   } catch (error) {
     console.error('AI Report Error:', error.code || error.message);
     return res.status(503).json({

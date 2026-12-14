@@ -4,6 +4,7 @@ const express = require('express');
 const db = require('../db');
 const { ACTIVE_DATE_SQL } = require('../utils/time');
 const { publicUser } = require('../middleware/auth');
+const { recalculateUserTargets } = require('../services/bodyMetrics');
 
 const router = express.Router();
 
@@ -66,16 +67,23 @@ router.post('/complete', async (req, res) => {
       ]
     );
 
-    if (weight) {
+    // Kilo ve bel günlük kayda da yazılır (haftalık/aylık raporlardaki kilo-bel trendi için)
+    const waist = num(b.waist_cm);
+    if (weight || waist) {
       await db.query(
-        `INSERT INTO daily_logs (user_id, log_date, weight_kg)
-         VALUES ($1, ${ACTIVE_DATE_SQL}, $2)
-         ON CONFLICT (user_id, log_date) DO UPDATE SET weight_kg = EXCLUDED.weight_kg, updated_at = NOW()`,
-        [userId, weight]
+        `INSERT INTO daily_logs (user_id, log_date, weight_kg, waist_cm)
+         VALUES ($1, ${ACTIVE_DATE_SQL}, $2, $3)
+         ON CONFLICT (user_id, log_date) DO UPDATE
+           SET weight_kg = COALESCE(EXCLUDED.weight_kg, daily_logs.weight_kg),
+               waist_cm  = COALESCE(EXCLUDED.waist_cm, daily_logs.waist_cm),
+               updated_at = NOW()`,
+        [userId, weight, waist]
       );
     }
 
-    return res.json({ success: true, user: publicUser(result.rows[0]) });
+    // Onboarding'de girilen boy/kilo/bel/kalça/hedef ile kalori ve makro hedefleri hesaplanır
+    const user = result.rows[0] ? await recalculateUserTargets(db, result.rows[0]) : result.rows[0];
+    return res.json({ success: true, user: publicUser(user) });
   } catch (error) {
     console.error('Onboarding hata:', error.message);
     return res.status(500).json({ error: 'Profil kaydedilemedi.' });

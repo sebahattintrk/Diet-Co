@@ -13,6 +13,7 @@
 const db = require('../db');
 const { buildDailyNotifications, RULE_TIMES } = require('./notificationRules');
 const { computeStreak } = require('./streak');
+const { loadDailySeries, toLegacyRows } = require('./dailySeries');
 const { sendPush, checkPushReceipts } = require('./push');
 const { getIstanbulClock, ACTIVE_DATE_SQL } = require('../utils/time');
 
@@ -41,15 +42,9 @@ function sumCompletedFromPlan(plan) {
 /** Kullanıcının bugünkü (Istanbul) bildirim listesi: [{hour, minute, tag, title, body}] */
 async function computeTodayNotifications(user) {
   const userId = user.id;
-  const [todayLogR, last7R, planR] = await Promise.all([
+  const [todayLogR, series, planR] = await Promise.all([
     db.query(`SELECT * FROM daily_logs WHERE user_id = $1 AND log_date = ${ACTIVE_DATE_SQL}`, [userId]),
-    db.query(
-      `SELECT log_date, weight_kg, waist_cm, water_ml, calories_eaten, protein_eaten, compliance
-         FROM daily_logs
-        WHERE user_id = $1 AND log_date >= ${ACTIVE_DATE_SQL} - INTERVAL '6 days'
-        ORDER BY log_date ASC`,
-      [userId]
-    ),
+    loadDailySeries(db, userId, 7),
     db.query(
       `SELECT breakfast_done, lunch_done, dinner_done, snack_done,
               breakfast_snapshot, lunch_snapshot, dinner_snapshot, snack_snapshot
@@ -58,9 +53,17 @@ async function computeTodayNotifications(user) {
     ),
   ]);
   const plan = planR.rows[0] || null;
-  const eaten = plan ? sumCompletedFromPlan(plan) : { calories: 0, protein: 0 };
+  // Bugün yenen: AI Koç / hızlı öğün kayıtları (food_logs) ile plan tikleri, hangisi büyükse
+  // (önceden yalnızca plan tikleri sayılıyordu; öğün kaydeden kullanıcıya da "protein eksik" gidiyordu)
+  const fromPlan = plan ? sumCompletedFromPlan(plan) : { calories: 0, protein: 0 };
+  const today = series[series.length - 1] || {};
+  const eaten = {
+    calories: Math.max(fromPlan.calories, Number(today.calories) || 0),
+    protein: Math.max(fromPlan.protein, Number(today.protein) || 0),
+  };
   const streak = await computeStreak(db, userId);
-  return buildDailyNotifications({ user, last7: last7R.rows, todayLog: todayLogR.rows[0] || null, plan, eaten, streak });
+  const last7 = toLegacyRows(series, user);
+  return buildDailyNotifications({ user, last7, todayLog: todayLogR.rows[0] || null, plan, eaten, streak });
 }
 
 /** Istanbul saatine göre henüz zamanı gelmemiş bildirimler (cihazda yerel planlama yedeği için) */
